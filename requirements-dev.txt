@@ -1,0 +1,9 @@
+-r services/agent-api/requirements.txt
+-r services/jira-tool-broker/requirements.txt
+-r services/llm-gateway/requirements.txt
+-e packages/shared-schemas
+pytest==8.3.5
+pytest-asyncio==0.25.3
+httpx==0.28.1
+ruff==0.9.10
+

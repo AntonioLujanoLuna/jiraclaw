@@ -1,0 +1,16 @@
+[tool.pytest.ini_options]
+testpaths = ["services", "packages"]
+pythonpath = ["packages/shared-schemas/src", "services/agent-api", "services/jira-tool-broker", "services/llm-gateway"]
+addopts = ["--import-mode=importlib"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"services/agent-api/migrations/versions/*.py" = ["E501"]
