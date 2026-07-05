@@ -19,7 +19,7 @@ export function createApp(config: Config) {
     MicrosoftAppType: config.TEAMS_BOT_ID ? "SingleTenant" : "MultiTenant",
   });
   const adapter = new CloudAdapter(auth);
-  const bot = new TeamsAgentBot(new AgentApiClient(config));
+  const bot = new TeamsAgentBot(new AgentApiClient(config), config.TEAMS_TENANT_ID);
 
   adapter.onTurnError = async (context, error) => {
     console.error(JSON.stringify({ level: "error", message: "bot turn failed", error: error.message }));
@@ -30,4 +30,3 @@ export function createApp(config: Config) {
   });
   return app;
 }
-

@@ -1,0 +1,39 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.24/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.24",
+  "version": "1.0.0",
+  "id": "{{TEAMS_APP_ID}}",
+  "packageName": "com.example.jiraclaw",
+  "developer": {
+    "name": "Your Company",
+    "websiteUrl": "https://{{PUBLIC_HOST}}",
+    "privacyUrl": "https://{{PUBLIC_HOST}}/privacy",
+    "termsOfUseUrl": "https://{{PUBLIC_HOST}}/terms"
+  },
+  "name": {"short": "JiraClaw", "full": "JiraClaw for Jira Data Center"},
+  "description": {
+    "short": "Secure Jira Data Center assistant",
+    "full": "Read and perform explicitly approved Jira Data Center actions from Microsoft Teams."
+  },
+  "icons": {"outline": "outline.png", "color": "color.png"},
+  "accentColor": "#0052CC",
+  "bots": [
+    {
+      "botId": "{{BOT_APP_ID}}",
+      "scopes": ["personal", "groupChat", "team"],
+      "isNotificationOnly": false,
+      "supportsFiles": false,
+      "commandLists": [
+        {
+          "scopes": ["personal", "groupChat", "team"],
+          "commands": [
+            {"title": "link jira", "description": "Open a secure one-time Jira PAT linking form"},
+            {"title": "show my issues", "description": "Search Jira issues visible to you"}
+          ]
+        }
+      ]
+    }
+  ],
+  "permissions": ["identity", "messageTeamMembers"],
+  "validDomains": ["{{PUBLIC_HOST}}", "token.botframework.com"]
+}

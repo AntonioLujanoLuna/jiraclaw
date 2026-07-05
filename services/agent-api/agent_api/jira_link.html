@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width">
+  <meta name="referrer" content="no-referrer">
+  <title>Link Jira Data Center</title>
+  <style>
+    body { font: 16px system-ui; max-width: 42rem; margin: 3rem auto; padding: 0 1rem; }
+    label { display: block; margin-top: 1rem; }
+    input { width: 100%; padding: .65rem; }
+    button { margin-top: 1.5rem; padding: .7rem 1rem; }
+  </style>
+</head>
+<body>
+  <h1>Link Jira Data Center</h1>
+  <p>Create a Jira personal access token and submit it here. The token is sent only to JiraClaw and stored in Vault.</p>
+  <form id="link">
+    <label>Jira base URL
+      <input id="url" type="url" required placeholder="https://jira.example.internal">
+    </label>
+    <label>Personal access token
+      <input id="pat" type="password" required minlength="8" autocomplete="off">
+    </label>
+    <button type="submit">Validate and link</button>
+  </form>
+  <p id="result" role="status"></p>
+  <script>
+    const linkToken = new URLSearchParams(window.location.hash.slice(1)).get('token');
+    history.replaceState(null, '', window.location.pathname);
+    if (!linkToken) {
+      document.getElementById('result').textContent = 'This link is invalid or incomplete.';
+      document.getElementById('link').hidden = true;
+    }
+    document.getElementById('link').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const output = document.getElementById('result');
+      const pat = document.getElementById('pat');
+      output.textContent = 'Validating…';
+      const response = await fetch('/jira/link-session', {
+        method: 'POST',
+        headers: {'content-type': 'application/json'},
+        body: JSON.stringify({
+          token: linkToken,
+          jira_base_url: document.getElementById('url').value,
+          pat: pat.value
+        })
+      });
+      const data = await response.json();
+      output.textContent = response.ok
+        ? 'Jira linked. You can close this window.'
+        : (data.detail || 'Linking failed.');
+      if (response.ok) pat.value = '';
+    });
+  </script>
+</body>
+</html>

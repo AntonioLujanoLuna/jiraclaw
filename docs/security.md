@@ -2,9 +2,11 @@
 
 Before a production pilot:
 
-- Validate Bot Framework/Entra tokens and enforce a tenant allowlist.
+- Keep Azure Bot single-tenant and set `TEAMS_TENANT_ID`; the Bot Framework adapter
+  validates service requests and JiraClaw rejects mismatched activity tenants.
 - Replace the development internal bearer token with workload identity or mTLS where available.
-- Replace Vault dev mode with enterprise Vault/CyberArk/Key Vault and add PAT rotation/expiry handling.
+- Replace Vault dev mode with enterprise Vault and a Vault Agent-rendered short-lived
+  token file; add PAT rotation/expiry handling.
 - Use the Jira hostname allowlist with HTTPS-only URLs and production egress controls.
 - Keep Jira egress exclusive to the tool broker via network policy.
 - Make audit storage append-only and redact tokens, descriptions, comments, and sensitive custom fields.

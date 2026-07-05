@@ -26,8 +26,9 @@ the complete local conversational path through OpenClaw:
 - A development-only vLLM fake that exercises streaming tool calls without a GPU.
 - Health checks, structured logging, tests, linting, and complete Dockerfiles.
 
-The Jira and vLLM fakes and Vault dev mode are local fixtures only. A production pilot
-still needs real Teams/Entra SSO validation and infrastructure hardening.
+The Jira and vLLM fakes and Vault dev mode are local fixtures only. Production requires
+Azure Bot registration, exact tenant configuration, private infrastructure endpoints,
+TLS, and deployment-managed secrets as described in the integration guides.
 
 ## Prerequisites
 
@@ -99,13 +100,15 @@ docker compose run --rm agent-api alembic upgrade head
 - Writes are represented by policy as approval-required; unknown and destructive tools are denied.
 - `AGENT_API_INTERNAL_TOKEN` is a development app-to-app credential and must be rotated in every deployed environment.
 
-See [architecture](docs/architecture.md), [security notes](docs/security.md), and [local development](docs/local-dev.md).
-For external Jira, Vault, and vLLM services, use the
-[production deployment guide](docs/deployment.md).
+See [architecture](docs/architecture.md), [security notes](docs/security.md), and
+[local development](docs/local-dev.md). For a real environment, follow the
+[production deployment guide](docs/deployment.md), [Teams setup](docs/integrations/teams.md),
+[Jira Data Center setup](docs/integrations/jira-data-center.md),
+[OpenClaw setup](docs/integrations/openclaw.md), and [pilot runbook](docs/runbook.md).
 
 ## Next implementation slice
 
-1. Complete Teams/Entra SSO token validation and tenant allowlisting.
-2. Add production network policy, workload identity/mTLS, observability, and secret rotation.
-3. Validate against the deployed Jira Data Center, OpenClaw, and vLLM environments.
+1. Add production network policy, workload identity/mTLS, observability, and secret rotation.
+2. Validate against the deployed Jira Data Center, OpenClaw, and Teams tenant.
+3. Add optional Teams SSO if Graph-derived attributes or permissions are required.
 4. Add proactive Teams updates and broader Jira field mapping after pilot feedback.

@@ -42,7 +42,7 @@ async def link_jira_identity(
     secret_path = f"users/{user_id}/jira"
     async with VaultClient(
         settings.vault_addr,
-        settings.vault_token.get_secret_value(),
+        settings.vault_auth_token(),
         mount=settings.vault_mount,
     ) as vault:
         secret_ref = await vault.put_secret(secret_path, {"pat": pat})
@@ -92,7 +92,7 @@ async def unlink_jira_identity(
         return False
     async with VaultClient(
         settings.vault_addr,
-        settings.vault_token.get_secret_value(),
+        settings.vault_auth_token(),
         mount=settings.vault_mount,
     ) as vault:
         await vault.delete_secret(identity.secret_ref)

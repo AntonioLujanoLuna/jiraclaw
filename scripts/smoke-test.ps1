@@ -27,21 +27,58 @@ foreach ($endpoint in @(
     }
 }
 
-$linkBody = @{
+$linkSessionBody = @{
     actor = @{
         aad_object_id = "smoke-aad-user"
         email = "demo.user@example.com"
         display_name = "Demo User"
     }
-    jira_base_url = "http://jira-fake:8080"
-    pat = "demo-pat-123"
-} | ConvertTo-Json -Depth 5
+    teams = @{
+        tenant_id = "local"
+        conversation_id = "smoke-link-$([guid]::NewGuid())"
+        scope = "personal"
+    }
+} | ConvertTo-Json -Depth 6 -Compress
 
-$link = Invoke-RestMethod `
-    -Uri "http://localhost:8000/api/jira/link" `
+$linkSession = Invoke-RestMethod `
+    -Uri "http://localhost:8000/api/jira/link-session" `
     -Method Post `
     -Headers $serviceHeaders `
-    -Body $linkBody
+    -Body ([Text.Encoding]::UTF8.GetBytes($linkSessionBody))
+
+$linkToken = [Uri]::UnescapeDataString(([Uri]$linkSession.url).Fragment.Replace("#token=", ""))
+$linkPage = Invoke-WebRequest `
+    -Uri "http://localhost:8000/jira/link" `
+    -UseBasicParsing
+if ($linkPage.Headers["Cache-Control"] -ne "no-store" -or $linkPage.Content -notmatch "Personal access token") {
+    throw "Secure Jira link page validation failed"
+}
+
+$linkBody = @{
+    token = $linkToken
+    jira_base_url = "http://jira-fake:8080"
+    pat = "demo-pat-123"
+} | ConvertTo-Json -Depth 4 -Compress
+
+$link = Invoke-RestMethod `
+    -Uri "http://localhost:8000/jira/link-session" `
+    -Method Post `
+    -ContentType "application/json" `
+    -Body ([Text.Encoding]::UTF8.GetBytes($linkBody))
+
+try {
+    Invoke-RestMethod `
+        -Uri "http://localhost:8000/jira/link-session" `
+        -Method Post `
+        -ContentType "application/json" `
+        -Body ([Text.Encoding]::UTF8.GetBytes($linkBody)) | Out-Null
+    throw "A consumed Jira link session was accepted twice"
+}
+catch {
+    if ($_.Exception.Response.StatusCode.value__ -ne 410) {
+        throw
+    }
+}
 
 $toolBody = @{
     actor = @{

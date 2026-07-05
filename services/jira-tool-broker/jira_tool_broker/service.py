@@ -147,7 +147,7 @@ async def execute_read_tool(
     try:
         async with VaultClient(
             settings.vault_addr,
-            settings.vault_token.get_secret_value(),
+            settings.vault_auth_token(),
             mount=settings.vault_mount,
         ) as vault:
             secret = await vault.get_secret(identity.secret_ref)
@@ -312,7 +312,7 @@ async def execute_write_tool(
         identity = await resolve_identity(session, actor_id)
         async with VaultClient(
             settings.vault_addr,
-            settings.vault_token.get_secret_value(),
+            settings.vault_auth_token(),
             mount=settings.vault_mount,
         ) as vault:
             secret = await vault.get_secret(identity.secret_ref)

@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .approval_routes import router as approval_router
 from .config import get_settings
 from .db import get_session
+from .jira_routes import public_router as jira_public_router
 from .jira_routes import router as jira_router
 from .logging import configure_logging
 from .main_auth import require_internal_token
@@ -25,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Agent API", version="0.1.0")
 app.include_router(jira_router)
+app.include_router(jira_public_router)
 app.include_router(approval_router)
 
 

@@ -14,6 +14,15 @@ def test_health() -> None:
     assert response.json() == {"status": "ok", "service": "agent-api"}
 
 
+def test_jira_link_page_has_secret_safe_headers() -> None:
+    response = client.get("/jira/link")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["referrer-policy"] == "no-referrer"
+    assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+    assert 'type="password"' in response.text
+
+
 def test_message_contract(monkeypatch) -> None:  # type: ignore[no-untyped-def]
     async def fake_session():  # type: ignore[no-untyped-def]
         yield object()

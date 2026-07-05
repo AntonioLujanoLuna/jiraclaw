@@ -13,7 +13,9 @@ function requestContext(activity: Activity, aadObjectId: string): Omit<AgentMess
   return {
     actor: {
       aad_object_id: aadObjectId,
-      email: activity.from.name ?? "unknown@example.invalid",
+      email:
+        (activity.from as typeof activity.from & { userPrincipalName?: string }).userPrincipalName ??
+        `${aadObjectId}@teams.invalid`,
       display_name: activity.from.name ?? "Unknown user",
     },
     teams: {
@@ -23,6 +25,23 @@ function requestContext(activity: Activity, aadObjectId: string): Omit<AgentMess
       scope,
     },
   };
+}
+
+function jiraLinkAttachment(url: string, expiresInSeconds: number) {
+  return CardFactory.adaptiveCard({
+    $schema: "http://adaptivecards.io/schemas/adaptive-card.json",
+    type: "AdaptiveCard",
+    version: "1.4",
+    body: [
+      { type: "TextBlock", text: "Link Jira Data Center", weight: "Bolder", size: "Medium" },
+      {
+        type: "TextBlock",
+        text: `Open the secure form to validate and store your Jira PAT. This link expires in ${Math.ceil(expiresInSeconds / 60)} minutes.`,
+        wrap: true,
+      },
+    ],
+    actions: [{ type: "Action.OpenUrl", title: "Link Jira", url }],
+  });
 }
 
 function approvalAttachment(card: NonNullable<Awaited<ReturnType<AgentApi["sendMessage"]>>["approval_card"]>) {
@@ -52,10 +71,19 @@ function approvalAttachment(card: NonNullable<Awaited<ReturnType<AgentApi["sendM
 }
 
 export class TeamsAgentBot extends ActivityHandler {
-  constructor(private readonly client: AgentApi) {
+  constructor(
+    private readonly client: AgentApi,
+    private readonly allowedTenantId = "",
+  ) {
     super();
     this.onMessage(async (context, next) => {
       const activity = context.activity;
+      const tenantId = activity.conversation?.tenantId ?? "";
+      if (this.allowedTenantId && tenantId !== this.allowedTenantId) {
+        await context.sendActivity("This JiraClaw deployment is not available in your tenant.");
+        await next();
+        return;
+      }
       const aadObjectId = activity.from?.aadObjectId;
       if (!aadObjectId) {
         await context.sendActivity("I could not verify your Microsoft Entra identity.");
@@ -80,6 +108,22 @@ export class TeamsAgentBot extends ActivityHandler {
 
       const text = TurnContext.removeRecipientMention(activity)?.trim() ?? "";
       if (!text) {
+        await next();
+        return;
+      }
+
+      if (["link jira", "vincular jira", "/link jira"].includes(text.toLocaleLowerCase())) {
+        if (contextPayload.teams.scope !== "personal") {
+          await context.sendActivity("For security, link Jira from a personal chat with JiraClaw.");
+          await next();
+          return;
+        }
+        const link = await this.client.createJiraLinkSession(contextPayload);
+        await context.sendActivity({
+          type: "message",
+          text: "Use the secure form to link your Jira account. Never paste a PAT into chat.",
+          attachments: [jiraLinkAttachment(link.url, link.expires_in_seconds)],
+        });
         await next();
         return;
       }

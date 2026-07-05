@@ -42,6 +42,7 @@ describe("Teams bot approval flow", () => {
         status: "executed",
         text: "Completed: Create Bug in DEMO: Login failure",
       }),
+      createJiraLinkSession: vi.fn(),
     };
     const bot = new TeamsAgentBot(client);
     const adapter = new TestAdapter(async (context) => bot.run(context));
@@ -89,6 +90,7 @@ describe("Teams bot approval flow", () => {
         status: "rejected",
         text: "Action rejected; Jira was not changed.",
       }),
+      createJiraLinkSession: vi.fn(),
     };
     const bot = new TeamsAgentBot(client);
     const adapter = new TestAdapter(async (context) => bot.run(context));
@@ -185,5 +187,67 @@ describe("Teams bot approval flow", () => {
         server.close((error) => (error ? reject(error) : resolve())),
       );
     }
+  });
+
+  it("blocks activities from a different tenant", async () => {
+    const client: AgentApi = {
+      sendMessage: vi.fn(),
+      decideApproval: vi.fn(),
+      createJiraLinkSession: vi.fn(),
+    };
+    const bot = new TeamsAgentBot(client, "allowed-tenant");
+    const adapter = new TestAdapter(async (context) => bot.run(context));
+    await adapter.send(incoming()).assertReply(
+      "This JiraClaw deployment is not available in your tenant.",
+    );
+    expect(client.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("renders a secure Jira linking URL instead of requesting a PAT in chat", async () => {
+    const client: AgentApi = {
+      sendMessage: vi.fn(),
+      decideApproval: vi.fn(),
+      createJiraLinkSession: vi.fn().mockResolvedValue({
+        url: "https://jiraclaw.example.internal/jira/link#token=opaque",
+        expires_in_seconds: 600,
+      }),
+    };
+    const bot = new TeamsAgentBot(client);
+    const adapter = new TestAdapter(async (context) => bot.run(context));
+    await adapter
+      .send(incoming({ text: "link jira" }))
+      .assertReply((activity) => {
+        expect(activity.text).toContain("Never paste a PAT into chat");
+        const card = activity.attachments?.[0]?.content as {
+          actions: Array<{ url: string }>;
+        };
+        expect(card.actions[0]?.url).toContain("/jira/link#token=");
+      });
+    expect(client.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("never exposes a Jira linking URL in a group chat", async () => {
+    const client: AgentApi = {
+      sendMessage: vi.fn(),
+      decideApproval: vi.fn(),
+      createJiraLinkSession: vi.fn(),
+    };
+    const bot = new TeamsAgentBot(client);
+    const adapter = new TestAdapter(async (context) => bot.run(context));
+    await adapter
+      .send(
+        incoming({
+          text: "link jira",
+          conversation: {
+            id: "group-1",
+            isGroup: true,
+            name: "Group chat",
+            conversationType: "groupChat",
+            tenantId: "tenant-1",
+          },
+        }),
+      )
+      .assertReply("For security, link Jira from a personal chat with JiraClaw.");
+    expect(client.createJiraLinkSession).not.toHaveBeenCalled();
   });
 });
