@@ -100,6 +100,16 @@ class JiraDataCenterClient:
             return self._decode(response)
         raise JiraError("Jira request failed")
 
+    async def _post(self, path: str, *, json: dict[str, Any]) -> Any:
+        """Execute a non-idempotent Jira write exactly once."""
+        try:
+            response = await self._client.post(path, json=json)
+        except (httpx.ConnectError, httpx.ReadTimeout) as exc:
+            raise JiraError("Jira write outcome is unknown; the request was not retried") from exc
+        if response.status_code == 204:
+            return {}
+        return self._decode(response)
+
     @staticmethod
     def _decode(response: httpx.Response) -> Any:
         if response.is_redirect:
@@ -143,3 +153,33 @@ class JiraDataCenterClient:
     async def get_transitions(self, key: str) -> list[JiraTransition]:
         data = await self._get(f"/rest/api/2/issue/{key}/transitions")
         return [JiraTransition.model_validate(item) for item in data.get("transitions", [])]
+
+    async def create_issue(
+        self,
+        *,
+        project_key: str,
+        summary: str,
+        description: str | None = None,
+        issue_type: str = "Task",
+    ) -> JiraIssue:
+        fields: dict[str, Any] = {
+            "project": {"key": project_key},
+            "summary": summary,
+            "issuetype": {"name": issue_type},
+        }
+        if description:
+            fields["description"] = description
+        data = await self._post("/rest/api/2/issue", json={"fields": fields})
+        return JiraIssue.model_validate(data)
+
+    async def add_comment(self, key: str, body: str) -> dict[str, Any]:
+        data = await self._post(f"/rest/api/2/issue/{key}/comment", json={"body": body})
+        return data if isinstance(data, dict) else {}
+
+    async def transition_issue(
+        self, key: str, transition_id: str, *, comment: str | None = None
+    ) -> None:
+        payload: dict[str, Any] = {"transition": {"id": transition_id}}
+        if comment:
+            payload["update"] = {"comment": [{"add": {"body": comment}}]}
+        await self._post(f"/rest/api/2/issue/{key}/transitions", json=payload)

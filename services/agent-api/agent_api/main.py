@@ -1,10 +1,11 @@
 import logging
 import uuid
 
-from agent_schemas import AgentMessageRequest, AgentMessageResponse
+from agent_schemas import AgentMessageRequest, AgentMessageResponse, ApprovalCard
 from fastapi import Depends, FastAPI, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .approval_routes import router as approval_router
 from .config import get_settings
 from .db import get_session
 from .jira_routes import router as jira_router
@@ -12,6 +13,7 @@ from .logging import configure_logging
 from .main_auth import require_internal_token
 from .orchestrator import (
     AgentRuntimeError,
+    ApprovalPending,
     JiraLinkRequired,
     OpenClawRuntime,
     ensure_user_and_session,
@@ -23,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Agent API", version="0.1.0")
 app.include_router(jira_router)
+app.include_router(approval_router)
 
 
 @app.middleware("http")
@@ -55,7 +58,19 @@ async def messages(
     user_id = await ensure_user_and_session(session, payload)
     runtime = OpenClawRuntime(settings)
     try:
-        text = await runtime.run(user_id=user_id, payload=payload, request_id=request_id)
+        text = await runtime.run(
+            user_id=user_id, payload=payload, request_id=request_id, session=session
+        )
+    except ApprovalPending as exc:
+        return AgentMessageResponse(
+            text="I prepared the Jira action and need your explicit approval.",
+            approval_card=ApprovalCard(
+                approval_id=exc.approval_id,
+                summary=exc.summary,
+                expires_at=exc.expires_at,
+            ),
+            request_id=request_id,
+        )
     except JiraLinkRequired:
         text = "Necesitas vincular tu cuenta de Jira antes de consultar issues."
     except AgentRuntimeError as exc:

@@ -1,0 +1,114 @@
+name: jiraclaw-production
+
+x-python-service: &python-service
+  restart: unless-stopped
+  env_file: ${ENV_FILE:-.env.production}
+  networks: [backend, egress]
+  security_opt: [no-new-privileges:true]
+
+services:
+  agent-api:
+    <<: *python-service
+    image: ${AGENT_API_IMAGE:-jiraclaw-agent-api:local}
+    build:
+      context: .
+      dockerfile: services/agent-api/Dockerfile
+    depends_on:
+      openclaw: {condition: service_healthy}
+      jira-tool-broker: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  jira-tool-broker:
+    <<: *python-service
+    image: ${JIRA_BROKER_IMAGE:-jiraclaw-jira-tool-broker:local}
+    build:
+      context: .
+      dockerfile: services/jira-tool-broker/Dockerfile
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  llm-gateway:
+    <<: *python-service
+    image: ${LLM_GATEWAY_IMAGE:-jiraclaw-llm-gateway:local}
+    build:
+      context: .
+      dockerfile: services/llm-gateway/Dockerfile
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  openclaw-init:
+    image: ghcr.io/openclaw/openclaw:2026.6.6
+    user: "0:0"
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        mkdir -p /state/main /workspace &&
+        cp /template/AGENTS.md /workspace/AGENTS.md &&
+        chown -R 1000:1000 /state /workspace
+    volumes:
+      - openclaw-agents:/state
+      - openclaw-workspace:/workspace
+      - ./infra/openclaw/workspace:/template:ro
+    restart: "no"
+    networks: [backend]
+    security_opt: [no-new-privileges:true]
+
+  openclaw:
+    image: ghcr.io/openclaw/openclaw:2026.6.6
+    restart: unless-stopped
+    init: true
+    env_file: ${ENV_FILE:-.env.production}
+    environment:
+      HOME: /home/node
+      OPENCLAW_HOME: /home/node
+      OPENCLAW_STATE_DIR: /home/node/.openclaw
+      OPENCLAW_CONFIG_PATH: /home/node/.openclaw/openclaw.json
+      OPENCLAW_DISABLE_BONJOUR: "1"
+    volumes:
+      - ./infra/openclaw/openclaw.json:/home/node/.openclaw/openclaw.json:ro
+      - openclaw-workspace:/home/node/.openclaw/workspace
+      - openclaw-agents:/home/node/.openclaw/agents
+    command: ["node", "dist/index.js", "gateway", "--bind", "lan", "--port", "18789"]
+    depends_on:
+      llm-gateway: {condition: service_healthy}
+      openclaw-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:18789/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks: [backend]
+    security_opt: [no-new-privileges:true]
+
+  teams-bot:
+    image: ${TEAMS_BOT_IMAGE:-jiraclaw-teams-bot:local}
+    build:
+      context: services/teams-bot
+    restart: unless-stopped
+    env_file: ${ENV_FILE:-.env.production}
+    ports: ["127.0.0.1:${TEAMS_BOT_PORT:-3978}:3978"]
+    depends_on:
+      agent-api: {condition: service_healthy}
+    networks: [edge, backend]
+    security_opt: [no-new-privileges:true]
+
+networks:
+  edge: {}
+  egress: {}
+  backend:
+    internal: true
+
+volumes:
+  openclaw-agents: {}
+  openclaw-workspace: {}

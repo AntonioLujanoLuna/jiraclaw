@@ -14,7 +14,27 @@ export interface AgentMessageRequest {
 export interface AgentMessageResponse {
   type: "message";
   text: string;
+  approval_card?: {
+    approval_id: string;
+    summary: string;
+    expires_at: string;
+  };
   request_id?: string;
+}
+
+export interface ApprovalActionResponse {
+  approval_id: string;
+  status: "rejected" | "executed" | "failed" | "expired";
+  text: string;
+}
+
+export interface AgentApi {
+  sendMessage(payload: AgentMessageRequest): Promise<AgentMessageResponse>;
+  decideApproval(
+    approvalId: string,
+    decision: "approve" | "reject",
+    context: Omit<AgentMessageRequest, "message">,
+  ): Promise<ApprovalActionResponse>;
 }
 
 export class AgentApiClient {
@@ -34,5 +54,26 @@ export class AgentApiClient {
     if (!response.ok) throw new Error(`Agent API returned ${response.status}`);
     return (await response.json()) as AgentMessageResponse;
   }
-}
 
+  async decideApproval(
+    approvalId: string,
+    decision: "approve" | "reject",
+    context: Omit<AgentMessageRequest, "message">,
+  ): Promise<ApprovalActionResponse> {
+    const response = await fetch(
+      `${this.config.AGENT_API_URL}/api/approvals/${encodeURIComponent(approvalId)}/${decision}`,
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${this.config.AGENT_API_INTERNAL_TOKEN}`,
+          "content-type": "application/json",
+          "x-request-id": crypto.randomUUID(),
+        },
+        body: JSON.stringify(context),
+        signal: AbortSignal.timeout(45_000),
+      },
+    );
+    if (!response.ok) throw new Error(`Agent API returned ${response.status}`);
+    return (await response.json()) as ApprovalActionResponse;
+  }
+}

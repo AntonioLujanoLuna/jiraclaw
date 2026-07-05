@@ -144,6 +144,13 @@ async def chat(payload: dict[str, Any], authorization: str | None = Header(defau
         elif "transitions" in tool_data:
             names = ", ".join(item.get("name", "") for item in tool_data["transitions"])
             text = f"Las transiciones disponibles son: {names}."
+        elif "target_status" in tool_data:
+            text = (
+                f"El issue {tool_data.get('issue_key', '')} se movió a "
+                f"{tool_data.get('target_status', '')}."
+            )
+        elif "comment" in tool_data and "issue_key" in tool_data:
+            text = f"Se añadió el comentario a {tool_data['issue_key']}."
         else:
             issue_key = tool_data.get("key", "")
             summary = tool_data.get("fields", {}).get("summary", "")
@@ -154,7 +161,25 @@ async def chat(payload: dict[str, Any], authorization: str | None = Header(defau
         return completion(message, finish_reason="stop")
 
     lowered = user_text.casefold()
-    if "transicion" in lowered:
+    if any(word in lowered for word in ("crea", "create")):
+        name = "jira_create_issue"
+        arguments = {
+            "project_key": "DEMO",
+            "summary": "Demo issue created from Teams",
+            "description": "Created by the JiraClaw end-to-end test.",
+            "issue_type": "Bug",
+        }
+    elif any(word in lowered for word in ("coment", "comment")):
+        name = "jira_add_comment"
+        arguments = {"issue_key": "DEMO-1", "comment": "Approved comment from Teams."}
+    elif any(word in lowered for word in ("mueve", "move", "transition to")):
+        name = "jira_transition_issue"
+        arguments = {
+            "issue_key": "DEMO-1",
+            "target_status": "Done",
+            "reason": "Explicitly requested from Teams.",
+        }
+    elif "transicion" in lowered:
         name = "jira_get_transitions"
         arguments = {"issue_key": "DEMO-1"}
     elif "demo-1" in lowered or "resume" in lowered:

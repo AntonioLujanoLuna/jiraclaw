@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .auth import require_internal_token
 from .config import Settings, get_settings
 from .db import get_session
-from .service import execute_read_tool
+from .service import execute_read_tool, execute_write_tool
 
 app = FastAPI(title="Jira Tool Broker", version="0.1.0")
 
@@ -26,6 +26,8 @@ async def run_tool(
     settings: Settings,
 ) -> ToolCallResponse:
     try:
+        if tool_name in {"jira.create_issue", "jira.add_comment", "jira.transition_issue"}:
+            return await execute_write_tool(tool_name, request, session, settings)
         return await execute_read_tool(tool_name, request, session, settings)
     except (ValueError, ValidationError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -75,3 +77,42 @@ async def get_transitions(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> ToolCallResponse:
     return await run_tool("jira.get_transitions", request, session, settings)
+
+
+@app.post(
+    "/tools/jira.create_issue",
+    response_model=ToolCallResponse,
+    dependencies=[Depends(require_internal_token)],
+)
+async def create_issue(
+    request: ToolCallRequest,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ToolCallResponse:
+    return await run_tool("jira.create_issue", request, session, settings)
+
+
+@app.post(
+    "/tools/jira.add_comment",
+    response_model=ToolCallResponse,
+    dependencies=[Depends(require_internal_token)],
+)
+async def add_comment(
+    request: ToolCallRequest,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ToolCallResponse:
+    return await run_tool("jira.add_comment", request, session, settings)
+
+
+@app.post(
+    "/tools/jira.transition_issue",
+    response_model=ToolCallResponse,
+    dependencies=[Depends(require_internal_token)],
+)
+async def transition_issue(
+    request: ToolCallRequest,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ToolCallResponse:
+    return await run_tool("jira.transition_issue", request, session, settings)

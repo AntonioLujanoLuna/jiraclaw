@@ -100,4 +100,75 @@ if ($agentResponse.type -ne "message" -or $agentResponse.text -notmatch "DEMO-1"
     throw "OpenClaw end-to-end smoke test failed"
 }
 
-Write-Output "Smoke test passed: linked $($link.jira_username), found DEMO-1, and completed the OpenClaw tool loop."
+$writeConversation = "smoke-write-$([guid]::NewGuid())"
+$writeMessageBody = @{
+    message = @{ text = "Create a bug in project DEMO"; attachments = @() }
+    actor = @{
+        aad_object_id = "smoke-aad-user"
+        email = "demo.user@example.com"
+        display_name = "Demo User"
+    }
+    teams = @{
+        tenant_id = "local"
+        conversation_id = $writeConversation
+        scope = "personal"
+    }
+} | ConvertTo-Json -Depth 8 -Compress
+
+$writeProposal = Invoke-RestMethod `
+    -Uri "http://localhost:8000/api/messages" `
+    -Method Post `
+    -Headers $serviceHeaders `
+    -Body ([Text.Encoding]::UTF8.GetBytes($writeMessageBody)) `
+    -TimeoutSec 120
+
+if (-not $writeProposal.approval_card.approval_id) {
+    throw "Jira write did not produce an approval card"
+}
+
+$decisionBody = @{
+    actor = @{
+        aad_object_id = "smoke-aad-user"
+        email = "demo.user@example.com"
+        display_name = "Demo User"
+    }
+    teams = @{
+        tenant_id = "local"
+        conversation_id = $writeConversation
+        scope = "personal"
+    }
+} | ConvertTo-Json -Depth 6 -Compress
+
+$approvalUri = "http://localhost:8000/api/approvals/$($writeProposal.approval_card.approval_id)/approve"
+$approvalResult = Invoke-RestMethod `
+    -Uri $approvalUri `
+    -Method Post `
+    -Headers $serviceHeaders `
+    -Body ([Text.Encoding]::UTF8.GetBytes($decisionBody)) `
+    -TimeoutSec 60
+
+if ($approvalResult.status -ne "executed") {
+    throw "Approved Jira write was not executed"
+}
+
+try {
+    Invoke-RestMethod `
+        -Uri $approvalUri `
+        -Method Post `
+        -Headers $serviceHeaders `
+        -Body ([Text.Encoding]::UTF8.GetBytes($decisionBody)) `
+        -TimeoutSec 60 | Out-Null
+    throw "A consumed approval was executed twice"
+}
+catch {
+    if ($_.Exception.Response.StatusCode.value__ -ne 409) {
+        throw
+    }
+}
+
+$jiraState = Invoke-RestMethod -Uri "http://localhost:8080/__test/state"
+if ($jiraState.created_issues.Count -lt 1) {
+    throw "Jira fake did not record the approved write"
+}
+
+Write-Output "Smoke test passed: linked $($link.jira_username), found DEMO-1, and executed one approved Jira write exactly once."

@@ -23,5 +23,6 @@ $body = @{
 Invoke-RestMethod http://localhost:8000/api/messages -Method Post -Headers $headers -Body $body
 ```
 
-Run `./scripts/smoke-test.ps1` after Compose is healthy to validate both the direct
-Jira/Vault path and the full OpenClaw tool loop.
+Run `./scripts/smoke-test.ps1` after Compose is healthy to validate the direct
+Jira/Vault path, the OpenClaw tool loop, and an approved Jira write that cannot be
+executed twice.

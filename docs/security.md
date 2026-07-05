@@ -10,7 +10,9 @@ Before a production pilot:
 - Make audit storage append-only and redact tokens, descriptions, comments, and sensitive custom fields.
 - Add distributed tracing and production alerting around the existing rate limits,
   tool-call budgets, payload limits, and timeouts.
-- Require an expiring, single-use approval for every Jira write.
+- Keep every Jira write behind the implemented expiring, actor- and
+  conversation-bound single-use approval. Never accept tool arguments from the card
+  submission.
 - Keep the OpenClaw Gateway private: its bearer token is an operator credential, not
   end-user authorization. OpenClaw must not receive Jira PATs or direct Jira egress.
 

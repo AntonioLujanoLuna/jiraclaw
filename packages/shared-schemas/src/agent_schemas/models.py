@@ -40,6 +40,7 @@ class AgentMessageRequest(StrictModel):
 class ApprovalCard(StrictModel):
     approval_id: UUID
     summary: str
+    expires_at: datetime
 
 
 class AgentMessageResponse(StrictModel):
@@ -53,6 +54,7 @@ class ToolCallRequest(StrictModel):
     actor: ActorContext
     conversation: TeamsContext
     arguments: dict[str, Any]
+    approval_id: UUID | None = None
 
 
 class ToolCallResponse(StrictModel):
@@ -82,3 +84,14 @@ class ApprovalDecision(StrictModel):
     approval_id: UUID
     decision: Literal["approved", "rejected"]
     decided_at: datetime
+
+
+class ApprovalActionRequest(StrictModel):
+    actor: UserIdentity
+    teams: TeamsContext
+
+
+class ApprovalActionResponse(StrictModel):
+    approval_id: UUID
+    status: Literal["rejected", "executed", "failed", "expired"]
+    text: str

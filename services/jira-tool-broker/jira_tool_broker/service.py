@@ -7,7 +7,7 @@ from typing import Any
 
 from agent_schemas import ToolCallRequest, ToolCallResponse
 from platform_core import JiraDataCenterClient, JiraError, VaultClient, VaultError
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,6 +31,23 @@ class IssueArguments(BaseModel):
         if not ISSUE_KEY_PATTERN.fullmatch(key):
             raise ValueError("Invalid Jira issue key")
         return key
+
+
+class CreateIssueArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    project_key: str = Field(pattern=r"^[A-Z][A-Z0-9_]{0,31}$")
+    summary: str = Field(min_length=1, max_length=255)
+    description: str | None = Field(default=None, max_length=10_000)
+    issue_type: str = Field(default="Task", min_length=1, max_length=100)
+
+
+class CommentArguments(IssueArguments):
+    comment: str = Field(min_length=1, max_length=10_000)
+
+
+class TransitionArguments(IssueArguments):
+    target_status: str = Field(min_length=1, max_length=100)
+    reason: str = Field(min_length=1, max_length=1_000)
 
 
 @dataclass(frozen=True)
@@ -65,6 +82,7 @@ async def record_audit(
     redacted: dict[str, Any],
     result: str,
     error_code: str | None = None,
+    approval_id: uuid.UUID | None = None,
 ) -> None:
     canonical = json.dumps(arguments, sort_keys=True, separators=(",", ":"), default=str)
     await session.execute(
@@ -72,10 +90,10 @@ async def record_audit(
             """
             INSERT INTO audit_events
                 (id, actor_user_id, tool_name, arguments_hash,
-                 arguments_redacted, result, error_code)
+                 arguments_redacted, approval_id, result, error_code)
             VALUES
                 (:id, :actor_user_id, :tool_name, :arguments_hash,
-                 CAST(:redacted AS jsonb), :result, :error_code)
+                 CAST(:redacted AS jsonb), :approval_id, :result, :error_code)
             """
         ),
         {
@@ -84,6 +102,7 @@ async def record_audit(
             "tool_name": tool_name,
             "arguments_hash": hashlib.sha256(canonical.encode()).hexdigest(),
             "redacted": json.dumps(redacted),
+            "approval_id": approval_id,
             "result": result,
             "error_code": error_code,
         },
@@ -171,5 +190,187 @@ async def execute_read_tool(
         arguments=request.arguments,
         redacted=redacted,
         result="success",
+    )
+    return ToolCallResponse(ok=True, data=data)
+
+
+async def claim_approval(
+    session: AsyncSession,
+    *,
+    approval_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    conversation_id: str,
+    tool_name: str,
+) -> dict[str, Any]:
+    result = await session.execute(
+        text(
+            """
+            UPDATE pending_approvals
+            SET status = 'approved'
+            WHERE id = :approval_id
+              AND user_id = :actor_id
+              AND conversation_id = :conversation_id
+              AND tool_name = :tool_name
+              AND status = 'pending'
+              AND expires_at > now()
+            RETURNING tool_arguments
+            """
+        ),
+        {
+            "approval_id": approval_id,
+            "actor_id": actor_id,
+            "conversation_id": conversation_id,
+            "tool_name": tool_name,
+        },
+    )
+    row = result.mappings().one_or_none()
+    if row is None:
+        await session.execute(
+            text(
+                """
+                UPDATE pending_approvals
+                SET status = 'expired'
+                WHERE id = :approval_id AND status = 'pending' AND expires_at <= now()
+                """
+            ),
+            {"approval_id": approval_id},
+        )
+        await session.commit()
+        raise LookupError("Approval is invalid, expired, or already used")
+    await session.commit()
+    return dict(row["tool_arguments"])
+
+
+async def set_approval_status(
+    session: AsyncSession, approval_id: uuid.UUID, status: str
+) -> None:
+    await session.execute(
+        text("UPDATE pending_approvals SET status = :status WHERE id = :approval_id"),
+        {"status": status, "approval_id": approval_id},
+    )
+
+
+async def execute_write_tool(
+    tool_name: str,
+    request: ToolCallRequest,
+    session: AsyncSession,
+    settings: Settings,
+) -> ToolCallResponse:
+    if request.actor.user_id is None:
+        raise ValueError("actor.user_id is required")
+    if request.approval_id is None:
+        raise ValueError("approval_id is required for Jira writes")
+    actor_id = request.actor.user_id
+    arguments = await claim_approval(
+        session,
+        approval_id=request.approval_id,
+        actor_id=actor_id,
+        conversation_id=request.conversation.conversation_id,
+        tool_name=tool_name,
+    )
+
+    try:
+        if tool_name == "jira.create_issue":
+            parsed: CreateIssueArguments | CommentArguments | TransitionArguments = (
+                CreateIssueArguments.model_validate(arguments)
+            )
+            redacted = {
+                "project_key": parsed.project_key,
+                "summary_sha256": hashlib.sha256(parsed.summary.encode()).hexdigest(),
+                "issue_type": parsed.issue_type,
+            }
+        elif tool_name == "jira.add_comment":
+            parsed = CommentArguments.model_validate(arguments)
+            redacted = {
+                "issue_key": parsed.validated_key(),
+                "comment_sha256": hashlib.sha256(parsed.comment.encode()).hexdigest(),
+            }
+        elif tool_name == "jira.transition_issue":
+            parsed = TransitionArguments.model_validate(arguments)
+            redacted = {
+                "issue_key": parsed.validated_key(),
+                "target_status": parsed.target_status,
+                "reason_sha256": hashlib.sha256(parsed.reason.encode()).hexdigest(),
+            }
+        else:
+            raise ValueError("Write tool is not allowlisted")
+    except (ValidationError, ValueError) as exc:
+        await set_approval_status(session, request.approval_id, "failed")
+        await record_audit(
+            session,
+            actor_user_id=actor_id,
+            tool_name=tool_name,
+            arguments=arguments,
+            redacted={"approval_id": str(request.approval_id)},
+            result="failed",
+            error_code=type(exc).__name__,
+            approval_id=request.approval_id,
+        )
+        raise
+
+    try:
+        identity = await resolve_identity(session, actor_id)
+        async with VaultClient(
+            settings.vault_addr,
+            settings.vault_token.get_secret_value(),
+            mount=settings.vault_mount,
+        ) as vault:
+            secret = await vault.get_secret(identity.secret_ref)
+        pat = secret.get("pat")
+        if not isinstance(pat, str) or not pat:
+            raise VaultError("Jira credential is missing")
+        async with JiraDataCenterClient(
+            identity.jira_base_url, pat, timeout_seconds=settings.jira_timeout_seconds
+        ) as jira:
+            if isinstance(parsed, CreateIssueArguments):
+                issue = await jira.create_issue(**parsed.model_dump())
+                data = issue.model_dump(by_alias=True)
+            elif isinstance(parsed, CommentArguments):
+                comment = await jira.add_comment(parsed.validated_key(), parsed.comment)
+                data = {"issue_key": parsed.validated_key(), "comment": comment}
+            else:
+                transitions = await jira.get_transitions(parsed.validated_key())
+                transition = next(
+                    (
+                        item
+                        for item in transitions
+                        if item.name.casefold() == parsed.target_status.casefold()
+                        or str(item.to.get("name", "")).casefold()
+                        == parsed.target_status.casefold()
+                    ),
+                    None,
+                )
+                if transition is None:
+                    raise JiraError("Requested Jira transition is not available")
+                await jira.transition_issue(
+                    parsed.validated_key(), transition.id, comment=parsed.reason
+                )
+                data = {
+                    "issue_key": parsed.validated_key(),
+                    "target_status": transition.to.get("name") or transition.name,
+                }
+    except (JiraError, VaultError, LookupError) as exc:
+        await set_approval_status(session, request.approval_id, "failed")
+        await record_audit(
+            session,
+            actor_user_id=actor_id,
+            tool_name=tool_name,
+            arguments=arguments,
+            redacted=redacted,
+            result="failed",
+            error_code=type(exc).__name__,
+            approval_id=request.approval_id,
+        )
+        raise
+
+    await set_approval_status(session, request.approval_id, "executed")
+    await record_audit(
+        session,
+        actor_user_id=actor_id,
+        tool_name=tool_name,
+        arguments=arguments,
+        redacted=redacted,
+        result="success",
+        approval_id=request.approval_id,
     )
     return ToolCallResponse(ok=True, data=data)

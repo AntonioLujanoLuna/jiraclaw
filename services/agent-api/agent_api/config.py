@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     broker_internal_token: SecretStr = SecretStr("change-me")
     llm_max_tool_calls: int = 4
     agent_timeout_seconds: float = 60.0
+    approval_ttl_seconds: int = 600
 
     @property
     def jira_hosts(self) -> list[str]:

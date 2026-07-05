@@ -1,4 +1,5 @@
 import uuid
+from datetime import UTC, datetime
 
 from agent_api.db import get_session
 from agent_api.main import app
@@ -44,3 +45,40 @@ def test_message_contract(monkeypatch) -> None:  # type: ignore[no-untyped-def]
 def test_message_requires_service_authentication() -> None:
     response = client.post("/api/messages", json={})
     assert response.status_code == 401
+
+
+def test_message_returns_approval_card(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from agent_api.orchestrator import ApprovalPending
+
+    async def fake_session():  # type: ignore[no-untyped-def]
+        yield object()
+
+    async def fake_ensure(*_args, **_kwargs):  # type: ignore[no-untyped-def]
+        return uuid.UUID("00000000-0000-0000-0000-000000000001")
+
+    async def fake_run(self, **_kwargs):  # type: ignore[no-untyped-def]
+        raise ApprovalPending(
+            uuid.UUID("00000000-0000-0000-0000-000000000002"),
+            "Create Bug in DEMO: Login failure",
+            datetime(2026, 7, 5, 12, 10, tzinfo=UTC),
+        )
+
+    app.dependency_overrides[get_session] = fake_session
+    monkeypatch.setattr("agent_api.main.ensure_user_and_session", fake_ensure)
+    monkeypatch.setattr("agent_api.main.OpenClawRuntime.run", fake_run)
+    response = client.post(
+        "/api/messages",
+        headers={"authorization": "Bearer change-me"},
+        json={
+            "message": {"text": "Create a bug"},
+            "actor": {"aad_object_id": "aad-1", "email": "a@example.com", "display_name": "A"},
+            "teams": {"tenant_id": "t", "conversation_id": "c", "scope": "personal"},
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["approval_card"] == {
+        "approval_id": "00000000-0000-0000-0000-000000000002",
+        "summary": "Create Bug in DEMO: Login failure",
+        "expires_at": "2026-07-05T12:10:00Z",
+    }
+    app.dependency_overrides.clear()

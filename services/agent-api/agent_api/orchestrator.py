@@ -1,6 +1,7 @@
 import hashlib
 import json
 import uuid
+from datetime import datetime
 from typing import Any, Protocol
 
 import httpx
@@ -8,6 +9,7 @@ from agent_schemas import AgentMessageRequest
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .approvals import create_pending_approval
 from .config import Settings
 from .models import ConversationSession, User
 from .policy import decide
@@ -16,6 +18,9 @@ TOOL_NAME_MAP = {
     "jira_search_issues": "jira.search_issues",
     "jira_get_issue": "jira.get_issue",
     "jira_get_transitions": "jira.get_transitions",
+    "jira_create_issue": "jira.create_issue",
+    "jira_add_comment": "jira.add_comment",
+    "jira_transition_issue": "jira.transition_issue",
 }
 
 TOOLS: list[dict[str, Any]] = [
@@ -63,6 +68,63 @@ TOOLS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "jira_create_issue",
+            "description": (
+                "Propose creating one Jira issue. Execution always requires user approval."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "project_key": {"type": "string"},
+                    "summary": {"type": "string"},
+                    "description": {"type": "string"},
+                    "issue_type": {"type": "string", "default": "Task"},
+                },
+                "required": ["project_key", "summary"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "jira_add_comment",
+            "description": (
+                "Propose adding a comment to Jira. Execution always requires user approval."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "issue_key": {"type": "string"},
+                    "comment": {"type": "string"},
+                },
+                "required": ["issue_key", "comment"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "jira_transition_issue",
+            "description": (
+                "Propose moving a Jira issue to a status. Execution requires user approval."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "issue_key": {"type": "string"},
+                    "target_status": {"type": "string"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["issue_key", "target_status", "reason"],
+                "additionalProperties": False,
+            },
+        },
+    },
 ]
 
 
@@ -74,9 +136,22 @@ class JiraLinkRequired(AgentRuntimeError):
     pass
 
 
+class ApprovalPending(AgentRuntimeError):
+    def __init__(self, approval_id: uuid.UUID, summary: str, expires_at: datetime) -> None:
+        super().__init__(summary)
+        self.approval_id = approval_id
+        self.summary = summary
+        self.expires_at = expires_at
+
+
 class AgentRuntime(Protocol):
     async def run(
-        self, *, user_id: uuid.UUID, payload: AgentMessageRequest, request_id: str
+        self,
+        *,
+        user_id: uuid.UUID,
+        payload: AgentMessageRequest,
+        request_id: str,
+        session: AsyncSession,
     ) -> str: ...
 
 
@@ -163,13 +238,29 @@ class OpenClawRuntime:
         tool_name: str,
         arguments: dict[str, Any],
         request_id: str,
+        session: AsyncSession,
     ) -> dict[str, Any]:
         internal_name = TOOL_NAME_MAP.get(tool_name)
         if internal_name is None:
             raise AgentRuntimeError("The model requested an unknown tool")
         policy = decide(internal_name)
-        if not policy.allowed or policy.requires_approval:
+        if not policy.allowed:
             raise AgentRuntimeError("The requested tool is not allowed in this context")
+        if policy.requires_approval:
+            try:
+                approval = await create_pending_approval(
+                    session,
+                    user_id=user_id,
+                    conversation_id=payload.teams.conversation_id,
+                    tool_name=internal_name,
+                    arguments=arguments,
+                    ttl_seconds=self.settings.approval_ttl_seconds,
+                )
+            except LookupError as exc:
+                raise JiraLinkRequired("Jira identity is not linked") from exc
+            raise ApprovalPending(
+                approval.id, approval.human_summary, approval.expires_at
+            )
         broker_payload = {
             "actor": {"user_id": str(user_id), **payload.actor.model_dump()},
             "conversation": payload.teams.model_dump(),
@@ -199,7 +290,12 @@ class OpenClawRuntime:
             raise AgentRuntimeError("The Jira broker returned an invalid response") from exc
 
     async def run(
-        self, *, user_id: uuid.UUID, payload: AgentMessageRequest, request_id: str
+        self,
+        *,
+        user_id: uuid.UUID,
+        payload: AgentMessageRequest,
+        request_id: str,
+        session: AsyncSession,
     ) -> str:
         session_material = f"{payload.teams.tenant_id}:{payload.teams.conversation_id}:{user_id}"
         session_user = "conv:" + hashlib.sha256(session_material.encode()).hexdigest()
@@ -232,6 +328,7 @@ class OpenClawRuntime:
                 tool_name=name,
                 arguments=arguments,
                 request_id=request_id,
+                session=session,
             )
             messages.append(assistant)
             messages.append(

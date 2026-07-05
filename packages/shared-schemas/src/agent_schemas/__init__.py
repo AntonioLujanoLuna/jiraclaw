@@ -2,6 +2,9 @@ from .models import (
     ActorContext,
     AgentMessageRequest,
     AgentMessageResponse,
+    ApprovalActionRequest,
+    ApprovalActionResponse,
+    ApprovalCard,
     ApprovalDecision,
     ApprovalRequest,
     PolicyDecision,
@@ -12,6 +15,9 @@ from .models import (
 )
 
 __all__ = [
+    "ApprovalActionRequest",
+    "ApprovalActionResponse",
+    "ApprovalCard",
     "ActorContext",
     "AgentMessageRequest",
     "AgentMessageResponse",

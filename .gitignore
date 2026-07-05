@@ -1,4 +1,5 @@
 .env
+.env.production
 .venv/
 __pycache__/
 .pytest_cache/
@@ -10,4 +11,3 @@ dist/
 coverage/
 .coverage
 postgres-data/
-

@@ -14,6 +14,10 @@ the complete local conversational path through OpenClaw:
 - Jira Data Center PAT validation and identity link/status/unlink endpoints.
 - Vault KV v2 storage: PostgreSQL contains only an opaque secret reference.
 - Read-only Jira broker tools for search, issue details, and available transitions.
+- Approval-backed Jira writes for issue creation, comments, and transitions.
+- Expiring, actor- and conversation-bound approvals that are claimed atomically and
+  cannot be reused.
+- Teams Adaptive Cards with Approve and Reject actions.
 - Append-only audit events with argument hashes and redacted argument summaries.
 - A development-only Jira fake and Vault dev server for repeatable local testing.
 - OpenClaw as the agent runtime, with stable opaque conversation sessions and
@@ -23,8 +27,7 @@ the complete local conversational path through OpenClaw:
 - Health checks, structured logging, tests, linting, and complete Dockerfiles.
 
 The Jira and vLLM fakes and Vault dev mode are local fixtures only. A production pilot
-still needs real Teams/Entra SSO validation, infrastructure hardening, and the
-approval-backed Jira write lifecycle.
+still needs real Teams/Entra SSO validation and infrastructure hardening.
 
 ## Prerequisites
 
@@ -70,8 +73,8 @@ npm run build
 
 With GNU Make, the equivalent entry points are `make dev`, `make test`, `make lint`, and `make migrate`.
 
-To exercise PAT linking, Vault resolution, direct broker access, and the full
-Agent API -> OpenClaw -> LLM Gateway -> vLLM -> Jira tool loop:
+To exercise PAT linking, Vault resolution, reads, and an approved Jira write executed
+exactly once through the full Agent API -> OpenClaw -> LLM Gateway -> vLLM loop:
 
 ```powershell
 ./scripts/smoke-test.ps1
@@ -97,10 +100,12 @@ docker compose run --rm agent-api alembic upgrade head
 - `AGENT_API_INTERNAL_TOKEN` is a development app-to-app credential and must be rotated in every deployed environment.
 
 See [architecture](docs/architecture.md), [security notes](docs/security.md), and [local development](docs/local-dev.md).
+For external Jira, Vault, and vLLM services, use the
+[production deployment guide](docs/deployment.md).
 
 ## Next implementation slice
 
 1. Complete Teams/Entra SSO token validation and tenant allowlisting.
-2. Add Adaptive Cards and an expiring, single-use approval lifecycle for Jira writes.
-3. Add production network policy, workload identity/mTLS, observability, and secret rotation.
-4. Validate against the deployed Jira Data Center, OpenClaw, and vLLM environments.
+2. Add production network policy, workload identity/mTLS, observability, and secret rotation.
+3. Validate against the deployed Jira Data Center, OpenClaw, and vLLM environments.
+4. Add proactive Teams updates and broader Jira field mapping after pilot feedback.
