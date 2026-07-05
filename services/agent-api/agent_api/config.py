@@ -13,6 +13,23 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://agent_platform:change-me@localhost/agent_platform"
     redis_url: str = "redis://localhost:6379/0"
     agent_api_internal_token: SecretStr = SecretStr("change-me")
+    jira_allowed_hosts: str = "jira.example.internal"
+    jira_allow_http: bool = False
+    jira_timeout_seconds: float = 10.0
+    vault_addr: str = "http://localhost:8200"
+    vault_token: SecretStr = SecretStr("dev-only")
+    vault_mount: str = "secret"
+    openclaw_url: str = "http://localhost:18789/v1"
+    openclaw_gateway_token: SecretStr = SecretStr("change-me-openclaw")
+    openclaw_model: str = "openclaw/default"
+    jira_broker_url: str = "http://localhost:8001"
+    broker_internal_token: SecretStr = SecretStr("change-me")
+    llm_max_tool_calls: int = 4
+    agent_timeout_seconds: float = 60.0
+
+    @property
+    def jira_hosts(self) -> list[str]:
+        return [host.strip() for host in self.jira_allowed_hosts.split(",") if host.strip()]
 
 
 @lru_cache

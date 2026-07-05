@@ -1,6 +1,6 @@
 [tool.pytest.ini_options]
 testpaths = ["services", "packages"]
-pythonpath = ["packages/shared-schemas/src", "services/agent-api", "services/jira-tool-broker", "services/llm-gateway"]
+pythonpath = ["packages/shared-schemas/src", "packages/platform-core/src", "services/agent-api", "services/jira-tool-broker", "services/llm-gateway"]
 addopts = ["--import-mode=importlib"]
 asyncio_mode = "auto"
 

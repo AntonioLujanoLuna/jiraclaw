@@ -1,14 +1,30 @@
 # Architecture
 
 ```text
-Teams -> teams-bot -> agent-api -> agent runtime -> llm-gateway -> vLLM
+Teams -> teams-bot -> agent-api -> OpenClaw -> llm-gateway -> vLLM
+                         |             |
+                         |             +-> requests a caller-provided Jira tool
                          |
-                         +-> policy / approvals / audit / PostgreSQL / Redis
-                         |
-                         +-> jira-tool-broker -> Jira Data Center
+                         +-> policy -> jira-tool-broker -> Jira Data Center
+                         +-> approvals / audit / PostgreSQL / Redis / Vault
 ```
 
-The Agent API is the trust boundary. The bot authenticates to it with an internal service credential, while user identity originates in Microsoft Entra ID. The Jira broker resolves a user's secret reference server-side and invokes Jira using that user's permissions. Neither the bot, runtime, nor model receives the PAT.
+The Agent API is the trust boundary. The bot authenticates to it with an internal
+service credential, while user identity originates in Microsoft Entra ID. The Jira
+broker resolves a user's secret reference server-side and invokes Jira using that
+user's permissions. Neither the bot, OpenClaw, nor the model receives the PAT.
 
-`agent-api` currently exposes the stable message contract and returns a safe “runtime not configured” response. This lets the transport be deployed and tested without accidentally treating a placeholder as a functioning agent.
+OpenClaw is the agent runtime from the first model turn. The Agent API supplies a
+stable, opaque session identifier and read-only tool schemas. When OpenClaw returns a
+tool call, the Agent API applies policy, invokes the Jira broker, and sends the result
+back for a final response. OpenClaw's own operator tools are disabled for this agent;
+only caller-provided Jira tools participate in the loop.
 
+The LLM gateway authenticates OpenClaw, enforces model and payload limits, rate-limits
+requests in Redis, and proxies standard or streaming OpenAI-compatible completions to
+vLLM.
+
+`agent-api` also exposes the Jira identity lifecycle. It validates a PAT against
+`/rest/api/2/myself`, stores it in Vault KV v2, and persists only the secret reference.
+The Jira broker resolves that reference for each read-only call and writes a redacted
+audit event.

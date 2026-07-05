@@ -1,0 +1,145 @@
+import asyncio
+from collections.abc import Collection
+from typing import Any
+from urllib.parse import urlparse
+
+import httpx
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class JiraModel(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+
+class JiraUser(JiraModel):
+    name: str
+    display_name: str | None = Field(default=None, alias="displayName")
+    email_address: str | None = Field(default=None, alias="emailAddress")
+    active: bool = True
+
+
+class JiraIssue(JiraModel):
+    id: str
+    key: str
+    fields: dict[str, Any] = Field(default_factory=dict)
+
+
+class JiraSearchResult(JiraModel):
+    start_at: int = Field(default=0, alias="startAt")
+    max_results: int = Field(default=0, alias="maxResults")
+    total: int = 0
+    issues: list[JiraIssue] = Field(default_factory=list)
+
+
+class JiraTransition(JiraModel):
+    id: str
+    name: str
+    to: dict[str, Any] = Field(default_factory=dict)
+
+
+class JiraError(RuntimeError):
+    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def validate_jira_base_url(
+    base_url: str, allowed_hosts: Collection[str], *, allow_http: bool = False
+) -> str:
+    parsed = urlparse(base_url)
+    allowed = {host.casefold() for host in allowed_hosts if host}
+    if parsed.scheme not in ({"https", "http"} if allow_http else {"https"}):
+        raise ValueError("Jira base URL must use HTTPS")
+    if not parsed.hostname or parsed.hostname.casefold() not in allowed:
+        raise ValueError("Jira host is not allowlisted")
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise ValueError("Jira base URL contains unsupported components")
+    return base_url.rstrip("/")
+
+
+class JiraDataCenterClient:
+    def __init__(
+        self,
+        base_url: str,
+        pat: str,
+        *,
+        timeout_seconds: float = 10.0,
+        max_retries: int = 2,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._max_retries = max_retries
+        self._client = httpx.AsyncClient(
+            base_url=base_url.rstrip("/"),
+            headers={"Authorization": f"Bearer {pat}", "Accept": "application/json"},
+            timeout=httpx.Timeout(timeout_seconds),
+            follow_redirects=False,
+            transport=transport,
+        )
+
+    async def __aenter__(self) -> "JiraDataCenterClient":
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+    async def _get(self, path: str, *, params: dict[str, Any] | None = None) -> Any:
+        for attempt in range(self._max_retries + 1):
+            try:
+                response = await self._client.get(path, params=params)
+            except (httpx.ConnectError, httpx.ReadTimeout) as exc:
+                if attempt == self._max_retries:
+                    raise JiraError("Jira is temporarily unavailable") from exc
+                await asyncio.sleep(0.1 * (2**attempt))
+                continue
+            if response.status_code in {429, 502, 503, 504} and attempt < self._max_retries:
+                await asyncio.sleep(0.1 * (2**attempt))
+                continue
+            return self._decode(response)
+        raise JiraError("Jira request failed")
+
+    @staticmethod
+    def _decode(response: httpx.Response) -> Any:
+        if response.is_redirect:
+            raise JiraError("Jira redirects are not allowed", status_code=response.status_code)
+        if response.is_error:
+            message = "Jira rejected the request"
+            if response.status_code in {401, 403}:
+                message = "Jira credentials are invalid or lack permission"
+            elif response.status_code == 404:
+                message = "Jira resource was not found"
+            raise JiraError(message, status_code=response.status_code)
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise JiraError("Jira returned an invalid response") from exc
+
+    async def get_myself(self) -> JiraUser:
+        return JiraUser.model_validate(await self._get("/rest/api/2/myself"))
+
+    async def search_issues(self, jql: str, max_results: int = 25) -> JiraSearchResult:
+        bounded = max(1, min(max_results, 50))
+        data = await self._get(
+            "/rest/api/2/search",
+            params={
+                "jql": jql,
+                "maxResults": bounded,
+                "fields": "summary,status,assignee,priority,issuetype,updated",
+            },
+        )
+        return JiraSearchResult.model_validate(data)
+
+    async def get_issue(self, key: str) -> JiraIssue:
+        data = await self._get(
+            f"/rest/api/2/issue/{key}",
+            params={
+                "fields": "summary,description,status,assignee,reporter,priority,issuetype,updated"
+            },
+        )
+        return JiraIssue.model_validate(data)
+
+    async def get_transitions(self, key: str) -> list[JiraTransition]:
+        data = await self._get(f"/rest/api/2/issue/{key}/transitions")
+        return [JiraTransition.model_validate(item) for item in data.get("transitions", [])]

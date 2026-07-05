@@ -1,0 +1,59 @@
+{
+  "gateway": {
+    "mode": "local",
+    "bind": "lan",
+    "auth": {
+      "mode": "token"
+    },
+    "http": {
+      "endpoints": {
+        "chatCompletions": {
+          "enabled": true
+        }
+      }
+    }
+  },
+  "models": {
+    "mode": "merge",
+    "providers": {
+      "vllm": {
+        "baseUrl": "http://llm-gateway:8002/v1",
+        "apiKey": "${LLM_GATEWAY_INTERNAL_TOKEN}",
+        "api": "openai-completions",
+        "timeoutSeconds": 120,
+        "models": [
+          {
+            "id": "Qwen/Qwen3.5-32B-Instruct",
+            "name": "Internal Qwen 3.5 32B",
+            "reasoning": false,
+            "input": ["text"],
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0
+            },
+            "contextWindow": 32768,
+            "maxTokens": 4096
+          }
+        ]
+      }
+    }
+  },
+  "agents": {
+    "defaults": {
+      "workspace": "/home/node/.openclaw/workspace",
+      "model": {
+        "primary": "vllm/Qwen/Qwen3.5-32B-Instruct"
+      },
+      "models": {
+        "vllm/Qwen/Qwen3.5-32B-Instruct": {}
+      },
+      "timeoutSeconds": 120
+    }
+  },
+  "tools": {
+    "profile": "minimal",
+    "deny": ["session_status"]
+  }
+}

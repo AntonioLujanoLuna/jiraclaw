@@ -1,0 +1,103 @@
+$ErrorActionPreference = "Stop"
+
+$serviceHeaders = @{
+    Authorization = "Bearer change-me"
+    "Content-Type" = "application/json"
+}
+
+foreach ($endpoint in @(
+    "http://localhost:8000/health",
+    "http://localhost:8001/health",
+    "http://localhost:8002/health",
+    "http://localhost:18789/healthz"
+)) {
+    $ready = $false
+    foreach ($attempt in 1..30) {
+        try {
+            Invoke-RestMethod -Uri $endpoint -TimeoutSec 2 | Out-Null
+            $ready = $true
+            break
+        }
+        catch {
+            Start-Sleep -Seconds 1
+        }
+    }
+    if (-not $ready) {
+        throw "Service did not become ready: $endpoint"
+    }
+}
+
+$linkBody = @{
+    actor = @{
+        aad_object_id = "smoke-aad-user"
+        email = "demo.user@example.com"
+        display_name = "Demo User"
+    }
+    jira_base_url = "http://jira-fake:8080"
+    pat = "demo-pat-123"
+} | ConvertTo-Json -Depth 5
+
+$link = Invoke-RestMethod `
+    -Uri "http://localhost:8000/api/jira/link" `
+    -Method Post `
+    -Headers $serviceHeaders `
+    -Body $linkBody
+
+$toolBody = @{
+    actor = @{
+        user_id = $link.user_id
+        aad_object_id = "smoke-aad-user"
+        email = "demo.user@example.com"
+        display_name = "Demo User"
+    }
+    conversation = @{
+        tenant_id = "local"
+        conversation_id = "smoke-conversation"
+        scope = "personal"
+    }
+    arguments = @{
+        jql = "project = DEMO"
+        max_results = 10
+    }
+} | ConvertTo-Json -Depth 8
+
+$search = Invoke-RestMethod `
+    -Uri "http://localhost:8001/tools/jira.search_issues" `
+    -Method Post `
+    -Headers $serviceHeaders `
+    -Body $toolBody
+
+if (-not $search.ok -or $search.data.total -ne 1 -or $search.data.issues[0].key -ne "DEMO-1") {
+    throw "Jira read-only smoke test failed"
+}
+
+$messageBody = @{
+    message = @{
+        text = "Show my issues in project DEMO"
+        attachments = @()
+    }
+    actor = @{
+        aad_object_id = "smoke-aad-user"
+        email = "demo.user@example.com"
+        display_name = "Demo User"
+    }
+    teams = @{
+        tenant_id = "local"
+        conversation_id = "smoke-$([guid]::NewGuid())"
+        scope = "personal"
+    }
+} | ConvertTo-Json -Depth 8 -Compress
+
+$messageBytes = [Text.Encoding]::UTF8.GetBytes($messageBody)
+$agentResponse = Invoke-RestMethod `
+    -Uri "http://localhost:8000/api/messages" `
+    -Method Post `
+    -Headers $serviceHeaders `
+    -Body $messageBytes `
+    -TimeoutSec 120
+
+if ($agentResponse.type -ne "message" -or $agentResponse.text -notmatch "DEMO-1") {
+    throw "OpenClaw end-to-end smoke test failed"
+}
+
+Write-Output "Smoke test passed: linked $($link.jira_username), found DEMO-1, and completed the OpenClaw tool loop."

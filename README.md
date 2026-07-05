@@ -2,7 +2,8 @@
 
 Secure foundation for a multi-user Microsoft Teams agent backed by Jira Data Center. Teams supplies the user identity, the Agent API owns authorization and approvals, and a dedicated broker is the only component allowed to reach Jira with a user's token.
 
-This first implementation covers the platform foundation (AGENT-001 through AGENT-003):
+The current implementation covers the platform foundation, Jira read-only tools, and
+the complete local conversational path through OpenClaw:
 
 - FastAPI services for `agent-api`, `jira-tool-broker`, and `llm-gateway`.
 - TypeScript/Bot Framework service for `teams-bot`.
@@ -10,9 +11,20 @@ This first implementation covers the platform foundation (AGENT-001 through AGEN
 - PostgreSQL models and an Alembic migration for users, Jira identities, sessions, approvals, audit events, and Teams conversation references.
 - Redis and PostgreSQL in Docker Compose.
 - Service-token protection on the Agent API message endpoint.
+- Jira Data Center PAT validation and identity link/status/unlink endpoints.
+- Vault KV v2 storage: PostgreSQL contains only an opaque secret reference.
+- Read-only Jira broker tools for search, issue details, and available transitions.
+- Append-only audit events with argument hashes and redacted argument summaries.
+- A development-only Jira fake and Vault dev server for repeatable local testing.
+- OpenClaw as the agent runtime, with stable opaque conversation sessions and
+  caller-executed Jira tools.
+- An authenticated, rate-limited OpenAI-compatible gateway between OpenClaw and vLLM.
+- A development-only vLLM fake that exercises streaming tool calls without a GPU.
 - Health checks, structured logging, tests, linting, and complete Dockerfiles.
 
-Business integrations are intentionally not simulated: Jira PAT storage, OpenClaw, vLLM proxying, Entra SSO validation, and approval execution require the next tickets and real environment configuration.
+The Jira and vLLM fakes and Vault dev mode are local fixtures only. A production pilot
+still needs real Teams/Entra SSO validation, infrastructure hardening, and the
+approval-backed Jira write lifecycle.
 
 ## Prerequisites
 
@@ -35,7 +47,10 @@ The local development ports are:
 | Agent API | http://localhost:8000/docs |
 | Jira Tool Broker | http://localhost:8001/docs |
 | LLM Gateway | http://localhost:8002/docs |
+| OpenClaw Gateway | http://localhost:18789/healthz |
 | Teams Bot | http://localhost:3978/health |
+| Jira fake (development only) | http://localhost:8080/docs |
+| vLLM fake (development only) | http://localhost:8081/health |
 
 Only a reverse proxy should be public in production. The development port mappings are for local diagnostics.
 
@@ -55,6 +70,13 @@ npm run build
 
 With GNU Make, the equivalent entry points are `make dev`, `make test`, `make lint`, and `make migrate`.
 
+To exercise PAT linking, Vault resolution, direct broker access, and the full
+Agent API -> OpenClaw -> LLM Gateway -> vLLM -> Jira tool loop:
+
+```powershell
+./scripts/smoke-test.ps1
+```
+
 ## Database migrations
 
 The Agent API container applies migrations before starting. To apply them manually:
@@ -67,7 +89,10 @@ docker compose run --rm agent-api alembic upgrade head
 
 - Jira credentials must be stored in a secrets manager; PostgreSQL stores only `secret_ref`.
 - PATs must never be passed to the model or written to logs.
-- OpenClaw must not have network access to Jira.
+- OpenClaw has no Jira credential and does not call Jira directly; client-side tool
+  calls return to the Agent API and its policy boundary.
+- The OpenClaw Gateway bearer token grants operator-level access. Keep the endpoint on
+  a private network and never expose the development port mapping in production.
 - Writes are represented by policy as approval-required; unknown and destructive tools are denied.
 - `AGENT_API_INTERNAL_TOKEN` is a development app-to-app credential and must be rotated in every deployed environment.
 
@@ -75,7 +100,7 @@ See [architecture](docs/architecture.md), [security notes](docs/security.md), an
 
 ## Next implementation slice
 
-1. AGENT-004: resilient asynchronous Jira Data Center client with PAT redaction and mocked tests.
-2. AGENT-005: Jira identity linking backed by Vault or the selected enterprise secrets manager.
-3. AGENT-006: read-only Jira tools with audit events and limits.
-4. AGENT-007/008: complete Teams identity extraction and message orchestration.
+1. Complete Teams/Entra SSO token validation and tenant allowlisting.
+2. Add Adaptive Cards and an expiring, single-use approval lifecycle for Jira writes.
+3. Add production network policy, workload identity/mTLS, observability, and secret rotation.
+4. Validate against the deployed Jira Data Center, OpenClaw, and vLLM environments.

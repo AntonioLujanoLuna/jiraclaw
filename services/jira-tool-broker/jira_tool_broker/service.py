@@ -1,0 +1,175 @@
+import hashlib
+import json
+import re
+import uuid
+from dataclasses import dataclass
+from typing import Any
+
+from agent_schemas import ToolCallRequest, ToolCallResponse
+from platform_core import JiraDataCenterClient, JiraError, VaultClient, VaultError
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .config import Settings
+
+ISSUE_KEY_PATTERN = re.compile(r"^[A-Z][A-Z0-9_]{0,31}-[1-9][0-9]*$")
+
+
+class SearchArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    jql: str = Field(min_length=1, max_length=2_000)
+    max_results: int = Field(default=25, ge=1, le=50)
+
+
+class IssueArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    issue_key: str
+
+    def validated_key(self) -> str:
+        key = self.issue_key.strip().upper()
+        if not ISSUE_KEY_PATTERN.fullmatch(key):
+            raise ValueError("Invalid Jira issue key")
+        return key
+
+
+@dataclass(frozen=True)
+class ResolvedIdentity:
+    jira_base_url: str
+    secret_ref: str
+
+
+async def resolve_identity(session: AsyncSession, user_id: uuid.UUID) -> ResolvedIdentity:
+    result = await session.execute(
+        text(
+            """
+            SELECT jira_base_url, secret_ref
+            FROM jira_identities
+            WHERE user_id = :user_id AND status = 'active'
+            """
+        ),
+        {"user_id": user_id},
+    )
+    row = result.mappings().one_or_none()
+    if row is None:
+        raise LookupError("Jira identity is not linked")
+    return ResolvedIdentity(jira_base_url=row["jira_base_url"], secret_ref=row["secret_ref"])
+
+
+async def record_audit(
+    session: AsyncSession,
+    *,
+    actor_user_id: uuid.UUID,
+    tool_name: str,
+    arguments: dict[str, Any],
+    redacted: dict[str, Any],
+    result: str,
+    error_code: str | None = None,
+) -> None:
+    canonical = json.dumps(arguments, sort_keys=True, separators=(",", ":"), default=str)
+    await session.execute(
+        text(
+            """
+            INSERT INTO audit_events
+                (id, actor_user_id, tool_name, arguments_hash,
+                 arguments_redacted, result, error_code)
+            VALUES
+                (:id, :actor_user_id, :tool_name, :arguments_hash,
+                 CAST(:redacted AS jsonb), :result, :error_code)
+            """
+        ),
+        {
+            "id": uuid.uuid4(),
+            "actor_user_id": actor_user_id,
+            "tool_name": tool_name,
+            "arguments_hash": hashlib.sha256(canonical.encode()).hexdigest(),
+            "redacted": json.dumps(redacted),
+            "result": result,
+            "error_code": error_code,
+        },
+    )
+    await session.commit()
+
+
+async def execute_read_tool(
+    tool_name: str,
+    request: ToolCallRequest,
+    session: AsyncSession,
+    settings: Settings,
+) -> ToolCallResponse:
+    if request.actor.user_id is None:
+        raise ValueError("actor.user_id is required")
+    actor_id = request.actor.user_id
+
+    if tool_name == "jira.search_issues":
+        parsed = SearchArguments.model_validate(request.arguments)
+        redacted = {
+            "jql_sha256": hashlib.sha256(parsed.jql.encode()).hexdigest(),
+            "max_results": parsed.max_results,
+        }
+    else:
+        parsed = IssueArguments.model_validate(request.arguments)
+        redacted = {"issue_key": parsed.validated_key()}
+
+    try:
+        identity = await resolve_identity(session, actor_id)
+    except LookupError:
+        await record_audit(
+            session,
+            actor_user_id=actor_id,
+            tool_name=tool_name,
+            arguments=request.arguments,
+            redacted=redacted,
+            result="failed",
+            error_code="JiraIdentityNotLinked",
+        )
+        raise
+
+    try:
+        async with VaultClient(
+            settings.vault_addr,
+            settings.vault_token.get_secret_value(),
+            mount=settings.vault_mount,
+        ) as vault:
+            secret = await vault.get_secret(identity.secret_ref)
+        pat = secret.get("pat")
+        if not isinstance(pat, str) or not pat:
+            raise VaultError("Jira credential is missing")
+        async with JiraDataCenterClient(
+            identity.jira_base_url, pat, timeout_seconds=settings.jira_timeout_seconds
+        ) as jira:
+            if tool_name == "jira.search_issues":
+                assert isinstance(parsed, SearchArguments)
+                value = await jira.search_issues(parsed.jql, parsed.max_results)
+                data = value.model_dump(by_alias=True)
+            elif tool_name == "jira.get_issue":
+                assert isinstance(parsed, IssueArguments)
+                value = await jira.get_issue(parsed.validated_key())
+                data = value.model_dump(by_alias=True)
+            elif tool_name == "jira.get_transitions":
+                assert isinstance(parsed, IssueArguments)
+                value = await jira.get_transitions(parsed.validated_key())
+                data = {"transitions": [item.model_dump(by_alias=True) for item in value]}
+            else:
+                raise ValueError("Tool is not allowlisted")
+    except (JiraError, VaultError) as exc:
+        await record_audit(
+            session,
+            actor_user_id=actor_id,
+            tool_name=tool_name,
+            arguments=request.arguments,
+            redacted=redacted,
+            result="failed",
+            error_code=type(exc).__name__,
+        )
+        raise
+
+    await record_audit(
+        session,
+        actor_user_id=actor_id,
+        tool_name=tool_name,
+        arguments=request.arguments,
+        redacted=redacted,
+        result="success",
+    )
+    return ToolCallResponse(ok=True, data=data)

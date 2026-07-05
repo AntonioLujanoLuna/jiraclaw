@@ -40,7 +40,9 @@ class User(Base):
 class JiraIdentity(Base):
     __tablename__ = "jira_identities"
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), unique=True
+    )
     jira_base_url: Mapped[str] = mapped_column(Text, nullable=False)
     jira_username: Mapped[str | None] = mapped_column(Text)
     jira_email: Mapped[str | None] = mapped_column(Text)

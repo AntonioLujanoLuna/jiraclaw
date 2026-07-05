@@ -30,6 +30,39 @@ services:
       retries: 10
     networks: [backend]
 
+  vault:
+    image: hashicorp/vault:1.20
+    cap_add: [IPC_LOCK]
+    environment:
+      VAULT_DEV_ROOT_TOKEN_ID: ${VAULT_TOKEN:-dev-only}
+      VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+    command: ["server", "-dev"]
+    healthcheck:
+      test: ["CMD-SHELL", "VAULT_ADDR=http://127.0.0.1:8200 vault status"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks: [backend]
+
+  jira-fake:
+    build:
+      context: .
+      dockerfile: infra/jira-fake/Dockerfile
+    environment:
+      JIRA_FAKE_PAT: ${JIRA_FAKE_PAT:-demo-pat-123}
+    ports: ["8080:8080"]
+    networks: [backend]
+
+  vllm-fake:
+    build:
+      context: .
+      dockerfile: infra/vllm-fake/Dockerfile
+    environment:
+      VLLM_API_KEY: ${VLLM_API_KEY:-local}
+      DEFAULT_MODEL: ${DEFAULT_MODEL:-Qwen/Qwen3.5-32B-Instruct}
+    ports: ["8081:8081"]
+    networks: [backend]
+
   agent-api:
     <<: *python-service
     build:
@@ -39,6 +72,9 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
+      vault: {condition: service_healthy}
+      jira-fake: {condition: service_started}
+      openclaw: {condition: service_healthy}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 10s
@@ -54,6 +90,8 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
+      vault: {condition: service_healthy}
+      jira-fake: {condition: service_started}
 
   llm-gateway:
     <<: *python-service
@@ -61,6 +99,55 @@ services:
       context: .
       dockerfile: services/llm-gateway/Dockerfile
     ports: ["8002:8002"]
+    depends_on:
+      redis: {condition: service_healthy}
+      vllm-fake: {condition: service_started}
+
+  openclaw-init:
+    image: ghcr.io/openclaw/openclaw:2026.6.6
+    user: "0:0"
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        mkdir -p /state/main /workspace &&
+        cp /template/AGENTS.md /workspace/AGENTS.md &&
+        chown -R 1000:1000 /state /workspace
+    volumes:
+      - openclaw-agents:/state
+      - openclaw-workspace:/workspace
+      - ./infra/openclaw/workspace:/template:ro
+    restart: "no"
+    networks: [backend]
+
+  openclaw:
+    image: ghcr.io/openclaw/openclaw:2026.6.6
+    restart: unless-stopped
+    init: true
+    environment:
+      HOME: /home/node
+      OPENCLAW_HOME: /home/node
+      OPENCLAW_STATE_DIR: /home/node/.openclaw
+      OPENCLAW_CONFIG_PATH: /home/node/.openclaw/openclaw.json
+      OPENCLAW_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN:-change-me-openclaw}
+      LLM_GATEWAY_INTERNAL_TOKEN: ${LLM_GATEWAY_INTERNAL_TOKEN:-change-me}
+      OPENCLAW_DISABLE_BONJOUR: "1"
+    volumes:
+      - ./infra/openclaw/openclaw.json:/home/node/.openclaw/openclaw.json:ro
+      - openclaw-workspace:/home/node/.openclaw/workspace
+      - openclaw-agents:/home/node/.openclaw/agents
+    command: ["node", "dist/index.js", "gateway", "--bind", "lan", "--port", "18789"]
+    ports: ["18789:18789"]
+    depends_on:
+      llm-gateway: {condition: service_started}
+      openclaw-init: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:18789/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks: [backend]
 
   teams-bot:
     restart: unless-stopped
@@ -78,4 +165,5 @@ networks:
 
 volumes:
   postgres-data:
-
+  openclaw-agents:
+  openclaw-workspace:

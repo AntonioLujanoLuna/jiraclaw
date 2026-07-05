@@ -3,7 +3,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/app/services/agent-
 WORKDIR /app
 COPY services/agent-api/requirements.txt /tmp/requirements.txt
 COPY packages/shared-schemas /app/packages/shared-schemas
-RUN pip install --no-cache-dir -r /tmp/requirements.txt /app/packages/shared-schemas
+COPY packages/platform-core /app/packages/platform-core
+RUN pip install --no-cache-dir -r /tmp/requirements.txt /app/packages/shared-schemas /app/packages/platform-core
 COPY services/agent-api /app/services/agent-api
 WORKDIR /app/services/agent-api
 EXPOSE 8000
