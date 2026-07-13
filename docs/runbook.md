@@ -20,6 +20,11 @@ docker compose -f docker-compose.production.yml ps
 
 For embedded OpenClaw, add `--profile embedded-openclaw`.
 
+For the single-host self-hosted infrastructure mode, follow the Vault initialization
+steps in [deployment](deployment.md#self-hosted-infrastructure-single-host-pilot), then
+use `.env.self-hosted` and add `-f docker-compose.self-hosted.yml` to every Compose
+command. Confirm `vault` is healthy and unsealed before starting the application.
+
 Validate the public routes:
 
 - `GET https://<PUBLIC_HOST>/health` returns the Teams bot health response.

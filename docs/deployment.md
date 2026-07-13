@@ -5,6 +5,11 @@ Data Center, Vault, and OpenClaw. Teams bot and the public Jira linking page bin
 to host loopback for a TLS reverse proxy. The optional `embedded-openclaw` profile also
 starts OpenClaw and the LLM gateway, pointing them at external vLLM.
 
+For a single-host pilot, `docker-compose.self-hosted.yml` instead adds persistent
+PostgreSQL, authenticated Redis, and a single-node Vault using integrated Raft storage.
+It is not a high-availability or auto-unseal Vault design, but it is intentionally not
+the disposable Vault development server used by local development.
+
 ## Configure
 
 1. Copy `.env.production.example` to `.env.production` and replace every placeholder.
@@ -38,6 +43,53 @@ For embedded OpenClaw:
 ```powershell
 docker compose -f docker-compose.production.yml --profile embedded-openclaw up -d
 ```
+
+## Self-hosted infrastructure (single-host pilot)
+
+This mode keeps PostgreSQL, Redis, and Vault on the internal Compose network; it does
+not publish their ports. Jira, vLLM, Azure Bot Service, and the public HTTPS endpoint
+remain external requirements.
+
+1. Copy `.env.self-hosted.example` to `.env.self-hosted`. Replace every placeholder
+   and keep the PostgreSQL and Redis passwords consistent with their URLs. Put the
+   future Vault token in `./secrets/vault-token`, not in the env file.
+2. Start the infrastructure only. Vault starts sealed by design:
+
+```powershell
+Copy-Item .env.self-hosted.example .env.self-hosted
+$env:ENV_FILE = ".env.self-hosted"
+docker compose --env-file .env.self-hosted -f docker-compose.production.yml -f docker-compose.self-hosted.yml up -d postgres redis vault
+```
+
+3. Initialize Vault once. Store the recovery key and initial root token in the
+   organization-approved offline secret escrow; do not save the command output in this
+   repository, shell history, or the Compose env file. Then unseal Vault after each
+   container/host restart (or add a platform-approved auto-unseal mechanism).
+
+```powershell
+docker compose --env-file .env.self-hosted -f docker-compose.production.yml -f docker-compose.self-hosted.yml exec vault vault operator init -key-shares=3 -key-threshold=2
+docker compose --env-file .env.self-hosted -f docker-compose.production.yml -f docker-compose.self-hosted.yml exec vault vault operator unseal <unseal-key-1>
+docker compose --env-file .env.self-hosted -f docker-compose.production.yml -f docker-compose.self-hosted.yml exec vault vault operator unseal <unseal-key-2>
+docker compose --env-file .env.self-hosted -f docker-compose.production.yml -f docker-compose.self-hosted.yml exec vault vault login <initial-root-token>
+docker compose --env-file .env.self-hosted -f docker-compose.production.yml -f docker-compose.self-hosted.yml exec vault vault secrets enable -path=secret kv-v2
+docker compose --env-file .env.self-hosted -f docker-compose.production.yml -f docker-compose.self-hosted.yml exec vault vault policy write jiraclaw /vault/config/jiraclaw-policy.hcl
+docker compose --env-file .env.self-hosted -f docker-compose.production.yml -f docker-compose.self-hosted.yml exec vault vault token create -orphan -policy=jiraclaw
+```
+
+Write only the token from the last command to `./secrets/vault-token` with no trailing
+whitespace. Restrict the file to the deployment account. The application mounts it
+read-only and can access only `secret/users/*`.
+
+4. Validate the merged configuration and start the application with embedded OpenClaw:
+
+```powershell
+docker compose --env-file .env.self-hosted -f docker-compose.production.yml -f docker-compose.self-hosted.yml --profile embedded-openclaw config --quiet
+docker compose --env-file .env.self-hosted -f docker-compose.production.yml -f docker-compose.self-hosted.yml --profile embedded-openclaw up -d --build
+```
+
+Back up the `postgres-data` volume and take regular encrypted Vault Raft snapshots. A
+single Docker host is a pilot deployment; use managed or clustered infrastructure for
+availability requirements.
 
 Configure the host reverse proxy from `infra/nginx/jiraclaw.conf.template`: replace
 `{{PUBLIC_HOST}}`, install the TLS certificate/key, and route only `/api/messages` to

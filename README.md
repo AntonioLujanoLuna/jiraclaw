@@ -30,6 +30,10 @@ The Jira and vLLM fakes and Vault dev mode are local fixtures only. Production r
 Azure Bot registration, exact tenant configuration, private infrastructure endpoints,
 TLS, and deployment-managed secrets as described in the integration guides.
 
+For a single-host pilot, the production deployment can also run PostgreSQL, Redis, and
+non-development Vault in Compose. See the self-hosted infrastructure section in the
+[production deployment guide](docs/deployment.md).
+
 ## Prerequisites
 
 - Docker Desktop with Compose, or Python 3.12+ and Node.js 22.13+ for host-side tests.
