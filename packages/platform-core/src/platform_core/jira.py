@@ -37,6 +37,28 @@ class JiraTransition(JiraModel):
     to: dict[str, Any] = Field(default_factory=dict)
 
 
+class JiraProject(JiraModel):
+    id: str
+    key: str
+    name: str
+
+
+class JiraComment(JiraModel):
+    id: str
+    body: Any = ""
+    author: dict[str, Any] = Field(default_factory=dict)
+    created: str | None = None
+    updated: str | None = None
+
+
+class JiraWorklog(JiraModel):
+    id: str
+    time_spent_seconds: int | None = Field(default=None, alias="timeSpentSeconds")
+    comment: Any = ""
+    author: dict[str, Any] = Field(default_factory=dict)
+    started: str | None = None
+
+
 class JiraError(RuntimeError):
     def __init__(self, message: str, *, status_code: int | None = None) -> None:
         super().__init__(message)
@@ -110,6 +132,26 @@ class JiraDataCenterClient:
             return {}
         return self._decode(response)
 
+    async def _put(self, path: str, *, json: dict[str, Any]) -> Any:
+        """Execute a non-idempotent Jira write exactly once."""
+        try:
+            response = await self._client.put(path, json=json)
+        except (httpx.ConnectError, httpx.ReadTimeout) as exc:
+            raise JiraError("Jira write outcome is unknown; the request was not retried") from exc
+        if response.status_code == 204:
+            return {}
+        return self._decode(response)
+
+    async def _delete(self, path: str) -> Any:
+        """Execute a destructive Jira request exactly once."""
+        try:
+            response = await self._client.delete(path)
+        except (httpx.ConnectError, httpx.ReadTimeout) as exc:
+            raise JiraError("Jira write outcome is unknown; the request was not retried") from exc
+        if response.status_code == 204:
+            return {}
+        return self._decode(response)
+
     @staticmethod
     def _decode(response: httpx.Response) -> Any:
         if response.is_redirect:
@@ -154,6 +196,28 @@ class JiraDataCenterClient:
         data = await self._get(f"/rest/api/2/issue/{key}/transitions")
         return [JiraTransition.model_validate(item) for item in data.get("transitions", [])]
 
+    async def list_projects(self) -> list[JiraProject]:
+        data = await self._get("/rest/api/2/project")
+        if not isinstance(data, list):
+            raise JiraError("Jira returned an invalid projects response")
+        return [JiraProject.model_validate(item) for item in data]
+
+    async def get_comments(self, key: str, max_results: int = 50) -> list[JiraComment]:
+        data = await self._get(
+            f"/rest/api/2/issue/{key}/comment", params={"maxResults": max(1, min(max_results, 50))}
+        )
+        if not isinstance(data, dict):
+            raise JiraError("Jira returned an invalid comments response")
+        return [JiraComment.model_validate(item) for item in data.get("comments", [])]
+
+    async def get_worklogs(self, key: str, max_results: int = 50) -> list[JiraWorklog]:
+        data = await self._get(
+            f"/rest/api/2/issue/{key}/worklog", params={"maxResults": max(1, min(max_results, 50))}
+        )
+        if not isinstance(data, dict):
+            raise JiraError("Jira returned an invalid worklogs response")
+        return [JiraWorklog.model_validate(item) for item in data.get("worklogs", [])]
+
     async def create_issue(
         self,
         *,
@@ -175,6 +239,15 @@ class JiraDataCenterClient:
     async def add_comment(self, key: str, body: str) -> dict[str, Any]:
         data = await self._post(f"/rest/api/2/issue/{key}/comment", json={"body": body})
         return data if isinstance(data, dict) else {}
+
+    async def update_issue(self, key: str, fields: dict[str, Any]) -> None:
+        await self._put(f"/rest/api/2/issue/{key}", json={"fields": fields})
+
+    async def assign_issue(self, key: str, assignee: str) -> None:
+        await self._put(f"/rest/api/2/issue/{key}/assignee", json={"name": assignee})
+
+    async def delete_issue(self, key: str) -> None:
+        await self._delete(f"/rest/api/2/issue/{key}")
 
     async def transition_issue(
         self, key: str, transition_id: str, *, comment: str | None = None

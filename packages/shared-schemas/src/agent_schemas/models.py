@@ -41,6 +41,7 @@ class ApprovalCard(StrictModel):
     approval_id: UUID
     summary: str
     expires_at: datetime
+    risk_level: Literal["medium", "high"] = "medium"
 
 
 class AgentMessageResponse(StrictModel):
@@ -89,6 +90,7 @@ class ApprovalDecision(StrictModel):
 class ApprovalActionRequest(StrictModel):
     actor: UserIdentity
     teams: TeamsContext
+    destructive_confirmation: bool = False
 
 
 class ApprovalActionResponse(StrictModel):

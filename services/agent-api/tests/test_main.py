@@ -89,5 +89,6 @@ def test_message_returns_approval_card(monkeypatch) -> None:  # type: ignore[no-
         "approval_id": "00000000-0000-0000-0000-000000000002",
         "summary": "Create Bug in DEMO: Login failure",
         "expires_at": "2026-07-05T12:10:00Z",
+        "risk_level": "medium",
     }
     app.dependency_overrides.clear()

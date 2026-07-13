@@ -6,12 +6,13 @@ from typing import Any
 
 import httpx
 from agent_schemas import ApprovalActionRequest, ApprovalActionResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .config import Settings
 from .models import ApprovalStatus, JiraIdentity, JiraIdentityStatus, PendingApproval, User
+from .policy import decide
 
 
 class CreateIssueArguments(BaseModel):
@@ -35,6 +36,42 @@ class TransitionArguments(BaseModel):
     reason: str = Field(min_length=1, max_length=1_000)
 
 
+class UpdateIssueArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    issue_key: str = Field(pattern=r"^[A-Z][A-Z0-9_]{0,31}-[1-9][0-9]*$")
+    summary: str | None = Field(default=None, min_length=1, max_length=255)
+    description: str | None = Field(default=None, min_length=1, max_length=10_000)
+    labels: list[str] | None = Field(default=None, max_length=20)
+    priority: str | None = Field(default=None, min_length=1, max_length=100)
+    due_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+    @model_validator(mode="after")
+    def has_update(self) -> "UpdateIssueArguments":
+        values = (self.summary, self.description, self.labels, self.priority, self.due_date)
+        if all(value is None for value in values):
+            raise ValueError("At least one supported field is required")
+        if self.labels is not None and any(
+            not label.strip() or len(label) > 255 for label in self.labels
+        ):
+            raise ValueError("Labels must be non-empty and at most 255 characters")
+        return self
+
+
+class AssignIssueArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    issue_key: str = Field(pattern=r"^[A-Z][A-Z0-9_]{0,31}-[1-9][0-9]*$")
+    assignee: str = Field(pattern=r"^[A-Za-z0-9._@-]{1,255}$")
+
+
+class DeleteIssueArguments(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    issue_key: str = Field(pattern=r"^[A-Z][A-Z0-9_]{0,31}-[1-9][0-9]*$")
+
+
+def requires_destructive_confirmation(tool_name: str) -> bool:
+    return decide(tool_name).risk_level == "high"
+
+
 def validate_and_summarize(tool_name: str, arguments: dict[str, Any]) -> tuple[dict[str, Any], str]:
     if tool_name == "jira.create_issue":
         parsed = CreateIssueArguments.model_validate(arguments)
@@ -49,6 +86,20 @@ def validate_and_summarize(tool_name: str, arguments: dict[str, Any]) -> tuple[d
         return parsed.model_dump(), (
             f"Move {parsed.issue_key} to {parsed.target_status}: {parsed.reason}"
         )
+    if tool_name == "jira.update_issue":
+        parsed = UpdateIssueArguments.model_validate(arguments)
+        fields = [
+            name
+            for name, value in parsed.model_dump(exclude={"issue_key"}).items()
+            if value is not None
+        ]
+        return parsed.model_dump(), f"Update {parsed.issue_key}: {', '.join(fields)}"
+    if tool_name == "jira.assign_issue":
+        parsed = AssignIssueArguments.model_validate(arguments)
+        return parsed.model_dump(), f"Assign {parsed.issue_key} to {parsed.assignee}"
+    if tool_name == "jira.delete_issue":
+        parsed = DeleteIssueArguments.model_validate(arguments)
+        return parsed.model_dump(), f"PERMANENTLY DELETE Jira issue {parsed.issue_key}"
     raise ValueError("Write tool is not allowlisted")
 
 
@@ -153,9 +204,7 @@ async def reject_approval(
     text_value = "Action rejected; Jira was not changed."
     if status == ApprovalStatus.expired:
         text_value = "Approval expired; Jira was not changed."
-    return ApprovalActionResponse(
-        approval_id=approval.id, status=status.value, text=text_value
-    )
+    return ApprovalActionResponse(approval_id=approval.id, status=status.value, text=text_value)
 
 
 async def approve_and_execute(
@@ -166,6 +215,11 @@ async def approve_and_execute(
     request_id: str,
 ) -> ApprovalActionResponse:
     approval = await _owned_approval(session, approval_id, payload)
+    if (
+        requires_destructive_confirmation(approval.tool_name)
+        and not payload.destructive_confirmation
+    ):
+        raise ValueError("This destructive Jira action requires explicit confirmation")
     broker_payload = {
         "actor": {"user_id": str(approval.user_id), **payload.actor.model_dump()},
         "conversation": payload.teams.model_dump(),

@@ -50,4 +50,14 @@ Validate with a pilot account:
 - Revoking the PAT in Jira causes later tools to fail without exposing Jira's body or
   token in logs.
 
+## Exposed Jira operations
+
+JiraClaw exposes a deliberate user-level allowlist rather than a generic REST proxy.
+Reads include projects, JQL searches, issue details, transitions, comments, and
+worklogs. Standard writes—create issue, controlled updates to summary, description,
+labels, priority, or due date, assignment, comments, and transitions—produce an
+expiring approval card. Deleting one issue is high risk and requires the separate
+destructive confirmation card. Bulk edits, administration, and arbitrary Jira REST
+requests are not agent tools.
+
 See Atlassian's [Data Center PAT documentation](https://confluence.atlassian.com/enterprise/using-personal-access-tokens-1026032365.html).

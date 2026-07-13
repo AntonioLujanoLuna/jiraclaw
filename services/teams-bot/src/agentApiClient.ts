@@ -18,6 +18,7 @@ export interface AgentMessageResponse {
     approval_id: string;
     summary: string;
     expires_at: string;
+    risk_level?: "medium" | "high";
   };
   request_id?: string;
 }
@@ -39,6 +40,7 @@ export interface AgentApi {
     approvalId: string,
     decision: "approve" | "reject",
     context: Omit<AgentMessageRequest, "message">,
+    destructiveConfirmation?: boolean,
   ): Promise<ApprovalActionResponse>;
   createJiraLinkSession(
     context: Omit<AgentMessageRequest, "message">,
@@ -67,6 +69,7 @@ export class AgentApiClient {
     approvalId: string,
     decision: "approve" | "reject",
     context: Omit<AgentMessageRequest, "message">,
+    destructiveConfirmation = false,
   ): Promise<ApprovalActionResponse> {
     const response = await fetch(
       `${this.config.AGENT_API_URL}/api/approvals/${encodeURIComponent(approvalId)}/${decision}`,
@@ -77,7 +80,7 @@ export class AgentApiClient {
           "content-type": "application/json",
           "x-request-id": crypto.randomUUID(),
         },
-        body: JSON.stringify(context),
+        body: JSON.stringify({ ...context, destructive_confirmation: destructiveConfirmation }),
         signal: AbortSignal.timeout(45_000),
       },
     );

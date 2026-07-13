@@ -13,8 +13,12 @@ the complete local conversational path through OpenClaw:
 - Service-token protection on the Agent API message endpoint.
 - Jira Data Center PAT validation and identity link/status/unlink endpoints.
 - Vault KV v2 storage: PostgreSQL contains only an opaque secret reference.
-- Read-only Jira broker tools for search, issue details, and available transitions.
-- Approval-backed Jira writes for issue creation, comments, and transitions.
+- Read-only Jira broker tools for project listing, search, issue details, transitions,
+  comments, and worklogs.
+- Approval-backed Jira writes for issue creation, controlled field updates, assignment,
+  comments, and transitions.
+- Explicit destructive approval for a single-issue deletion; bulk, administrative, and
+  arbitrary REST operations remain unavailable.
 - Expiring, actor- and conversation-bound approvals that are claimed atomically and
   cannot be reused.
 - Teams Adaptive Cards with Approve and Reject actions.

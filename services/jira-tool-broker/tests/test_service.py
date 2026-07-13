@@ -1,7 +1,7 @@
 import uuid
 
 import pytest
-from jira_tool_broker.service import IssueArguments, SearchArguments
+from jira_tool_broker.service import IssueArguments, SearchArguments, UpdateIssueArguments
 from pydantic import ValidationError
 
 
@@ -18,3 +18,10 @@ def test_search_limit_is_bounded() -> None:
 
 def test_uuid_is_supported_by_audit_contract() -> None:
     assert str(uuid.UUID("00000000-0000-0000-0000-000000000001")).endswith("1")
+
+
+def test_update_tool_only_allows_a_bounded_field_set() -> None:
+    parsed = UpdateIssueArguments(issue_key="proj-123", labels=["pilot"], priority="High")
+    assert parsed.jira_fields() == {"labels": ["pilot"], "priority": {"name": "High"}}
+    with pytest.raises(ValidationError):
+        UpdateIssueArguments(issue_key="PROJ-123")

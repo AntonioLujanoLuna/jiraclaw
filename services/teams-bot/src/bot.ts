@@ -45,21 +45,43 @@ function jiraLinkAttachment(url: string, expiresInSeconds: number) {
 }
 
 function approvalAttachment(card: NonNullable<Awaited<ReturnType<AgentApi["sendMessage"]>>["approval_card"]>) {
+  const destructive = card.risk_level === "high";
   return CardFactory.adaptiveCard({
     $schema: "http://adaptivecards.io/schemas/adaptive-card.json",
     type: "AdaptiveCard",
     version: "1.4",
     body: [
-      { type: "TextBlock", text: "Jira action requires approval", weight: "Bolder", size: "Medium" },
+      {
+        type: "TextBlock",
+        text: destructive ? "High-risk Jira action" : "Jira action requires approval",
+        weight: "Bolder",
+        size: "Medium",
+        color: destructive ? "Attention" : "Default",
+      },
       { type: "TextBlock", text: card.summary, wrap: true },
+      ...(destructive
+        ? [
+            {
+              type: "TextBlock",
+              text: "This action is irreversible. Select the destructive confirmation only if you intend to permanently delete this Jira issue.",
+              wrap: true,
+              color: "Attention",
+              weight: "Bolder",
+            },
+          ]
+        : []),
       { type: "TextBlock", text: `Expires: ${card.expires_at}`, wrap: true, isSubtle: true },
     ],
     actions: [
       {
         type: "Action.Submit",
-        title: "Approve",
-        style: "positive",
-        data: { approval_action: "approve", approval_id: card.approval_id },
+        title: destructive ? "Permanently delete" : "Approve",
+        style: destructive ? "destructive" : "positive",
+        data: {
+          approval_action: "approve",
+          approval_id: card.approval_id,
+          destructive_confirmation: destructive,
+        },
       },
       {
         type: "Action.Submit",
@@ -93,13 +115,18 @@ export class TeamsAgentBot extends ActivityHandler {
 
       const contextPayload = requestContext(activity, aadObjectId);
       const action = activity.value as
-        | { approval_action?: "approve" | "reject"; approval_id?: string }
+        | {
+            approval_action?: "approve" | "reject";
+            approval_id?: string;
+            destructive_confirmation?: boolean;
+          }
         | undefined;
       if (action?.approval_id && action.approval_action) {
         const result = await this.client.decideApproval(
           action.approval_id,
           action.approval_action,
           contextPayload,
+          action.destructive_confirmation === true,
         );
         await context.sendActivity(result.text);
         await next();

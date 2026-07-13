@@ -81,3 +81,38 @@ async def test_write_timeout_is_never_retried() -> None:
         with pytest.raises(JiraError, match="not retried"):
             await client.add_comment("DEMO-1", "hello")
     assert attempts == 1
+
+
+@pytest.mark.asyncio
+async def test_common_reads_and_controlled_writes_use_typed_endpoints() -> None:
+    requests: list[httpx.Request] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.path == "/rest/api/2/project":
+            return httpx.Response(200, json=[{"id": "1", "key": "DEMO", "name": "Demo"}])
+        if request.url.path.endswith("/comment"):
+            return httpx.Response(200, json={"comments": []})
+        if request.url.path.endswith("/worklog"):
+            return httpx.Response(200, json={"worklogs": []})
+        return httpx.Response(204)
+
+    async with JiraDataCenterClient(
+        "https://jira.example.test", "top-secret", transport=httpx.MockTransport(handler)
+    ) as client:
+        projects = await client.list_projects()
+        assert projects[0].key == "DEMO"
+        assert await client.get_comments("DEMO-1") == []
+        assert await client.get_worklogs("DEMO-1") == []
+        await client.update_issue("DEMO-1", {"labels": ["pilot"]})
+        await client.assign_issue("DEMO-1", "demo.user")
+        await client.delete_issue("DEMO-1")
+
+    assert [(request.method, request.url.path) for request in requests] == [
+        ("GET", "/rest/api/2/project"),
+        ("GET", "/rest/api/2/issue/DEMO-1/comment"),
+        ("GET", "/rest/api/2/issue/DEMO-1/worklog"),
+        ("PUT", "/rest/api/2/issue/DEMO-1"),
+        ("PUT", "/rest/api/2/issue/DEMO-1/assignee"),
+        ("DELETE", "/rest/api/2/issue/DEMO-1"),
+    ]

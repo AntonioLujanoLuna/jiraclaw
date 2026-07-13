@@ -70,6 +70,7 @@ async def messages(
                 approval_id=exc.approval_id,
                 summary=exc.summary,
                 expires_at=exc.expires_at,
+                risk_level=exc.risk_level,
             ),
             request_id=request_id,
         )

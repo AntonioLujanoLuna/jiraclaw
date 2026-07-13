@@ -16,11 +16,17 @@ from .policy import decide
 
 TOOL_NAME_MAP = {
     "jira_search_issues": "jira.search_issues",
+    "jira_list_projects": "jira.list_projects",
     "jira_get_issue": "jira.get_issue",
     "jira_get_transitions": "jira.get_transitions",
+    "jira_get_comments": "jira.get_comments",
+    "jira_get_worklogs": "jira.get_worklogs",
     "jira_create_issue": "jira.create_issue",
     "jira_add_comment": "jira.add_comment",
     "jira_transition_issue": "jira.transition_issue",
+    "jira_update_issue": "jira.update_issue",
+    "jira_assign_issue": "jira.assign_issue",
+    "jira_delete_issue": "jira.delete_issue",
 }
 
 TOOLS: list[dict[str, Any]] = [
@@ -38,6 +44,14 @@ TOOLS: list[dict[str, Any]] = [
                 "required": ["jql"],
                 "additionalProperties": False,
             },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "jira_list_projects",
+            "description": "List Jira projects visible to the authenticated user.",
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
         },
     },
     {
@@ -71,6 +85,38 @@ TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "jira_get_comments",
+            "description": "List comments visible to the authenticated user for one Jira issue.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "issue_key": {"type": "string"},
+                    "max_results": {"type": "integer", "minimum": 1, "maximum": 50},
+                },
+                "required": ["issue_key"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "jira_get_worklogs",
+            "description": "List worklogs visible to the authenticated user for one Jira issue.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "issue_key": {"type": "string"},
+                    "max_results": {"type": "integer", "minimum": 1, "maximum": 50},
+                },
+                "required": ["issue_key"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "jira_create_issue",
             "description": (
                 "Propose creating one Jira issue. Execution always requires user approval."
@@ -84,6 +130,61 @@ TOOLS: list[dict[str, Any]] = [
                     "issue_type": {"type": "string", "default": "Task"},
                 },
                 "required": ["project_key", "summary"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "jira_update_issue",
+            "description": (
+                "Propose updating allowed fields of one Jira issue. "
+                "Execution always requires user approval."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "issue_key": {"type": "string"},
+                    "summary": {"type": "string"},
+                    "description": {"type": "string"},
+                    "labels": {"type": "array", "items": {"type": "string"}, "maxItems": 20},
+                    "priority": {"type": "string"},
+                    "due_date": {"type": "string", "description": "YYYY-MM-DD"},
+                },
+                "required": ["issue_key"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "jira_assign_issue",
+            "description": (
+                "Propose assigning a Jira issue to a Jira username. "
+                "Execution always requires user approval."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"issue_key": {"type": "string"}, "assignee": {"type": "string"}},
+                "required": ["issue_key", "assignee"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "jira_delete_issue",
+            "description": (
+                "Propose permanently deleting one Jira issue. This is high risk and "
+                "requires an explicit destructive confirmation."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {"issue_key": {"type": "string"}},
+                "required": ["issue_key"],
                 "additionalProperties": False,
             },
         },
@@ -137,11 +238,18 @@ class JiraLinkRequired(AgentRuntimeError):
 
 
 class ApprovalPending(AgentRuntimeError):
-    def __init__(self, approval_id: uuid.UUID, summary: str, expires_at: datetime) -> None:
+    def __init__(
+        self,
+        approval_id: uuid.UUID,
+        summary: str,
+        expires_at: datetime,
+        risk_level: str = "medium",
+    ) -> None:
         super().__init__(summary)
         self.approval_id = approval_id
         self.summary = summary
         self.expires_at = expires_at
+        self.risk_level = risk_level
 
 
 class AgentRuntime(Protocol):
@@ -259,7 +367,7 @@ class OpenClawRuntime:
             except LookupError as exc:
                 raise JiraLinkRequired("Jira identity is not linked") from exc
             raise ApprovalPending(
-                approval.id, approval.human_summary, approval.expires_at
+                approval.id, approval.human_summary, approval.expires_at, policy.risk_level
             )
         broker_payload = {
             "actor": {"user_id": str(user_id), **payload.actor.model_dump()},

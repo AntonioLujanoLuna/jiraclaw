@@ -26,7 +26,14 @@ async def run_tool(
     settings: Settings,
 ) -> ToolCallResponse:
     try:
-        if tool_name in {"jira.create_issue", "jira.add_comment", "jira.transition_issue"}:
+        if tool_name in {
+            "jira.create_issue",
+            "jira.add_comment",
+            "jira.transition_issue",
+            "jira.update_issue",
+            "jira.assign_issue",
+            "jira.delete_issue",
+        }:
             return await execute_write_tool(tool_name, request, session, settings)
         return await execute_read_tool(tool_name, request, session, settings)
     except (ValueError, ValidationError) as exc:
@@ -54,6 +61,19 @@ async def search_issues(
 
 
 @app.post(
+    "/tools/jira.list_projects",
+    response_model=ToolCallResponse,
+    dependencies=[Depends(require_internal_token)],
+)
+async def list_projects(
+    request: ToolCallRequest,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ToolCallResponse:
+    return await run_tool("jira.list_projects", request, session, settings)
+
+
+@app.post(
     "/tools/jira.get_issue",
     response_model=ToolCallResponse,
     dependencies=[Depends(require_internal_token)],
@@ -77,6 +97,32 @@ async def get_transitions(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> ToolCallResponse:
     return await run_tool("jira.get_transitions", request, session, settings)
+
+
+@app.post(
+    "/tools/jira.get_comments",
+    response_model=ToolCallResponse,
+    dependencies=[Depends(require_internal_token)],
+)
+async def get_comments(
+    request: ToolCallRequest,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ToolCallResponse:
+    return await run_tool("jira.get_comments", request, session, settings)
+
+
+@app.post(
+    "/tools/jira.get_worklogs",
+    response_model=ToolCallResponse,
+    dependencies=[Depends(require_internal_token)],
+)
+async def get_worklogs(
+    request: ToolCallRequest,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ToolCallResponse:
+    return await run_tool("jira.get_worklogs", request, session, settings)
 
 
 @app.post(
@@ -116,3 +162,42 @@ async def transition_issue(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> ToolCallResponse:
     return await run_tool("jira.transition_issue", request, session, settings)
+
+
+@app.post(
+    "/tools/jira.update_issue",
+    response_model=ToolCallResponse,
+    dependencies=[Depends(require_internal_token)],
+)
+async def update_issue(
+    request: ToolCallRequest,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ToolCallResponse:
+    return await run_tool("jira.update_issue", request, session, settings)
+
+
+@app.post(
+    "/tools/jira.assign_issue",
+    response_model=ToolCallResponse,
+    dependencies=[Depends(require_internal_token)],
+)
+async def assign_issue(
+    request: ToolCallRequest,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ToolCallResponse:
+    return await run_tool("jira.assign_issue", request, session, settings)
+
+
+@app.post(
+    "/tools/jira.delete_issue",
+    response_model=ToolCallResponse,
+    dependencies=[Depends(require_internal_token)],
+)
+async def delete_issue(
+    request: ToolCallRequest,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> ToolCallResponse:
+    return await run_tool("jira.delete_issue", request, session, settings)

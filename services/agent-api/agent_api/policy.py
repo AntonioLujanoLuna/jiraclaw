@@ -1,6 +1,13 @@
 from agent_schemas import PolicyDecision
 
-READ_TOOLS = {"jira.search_issues", "jira.get_issue", "jira.get_transitions"}
+READ_TOOLS = {
+    "jira.search_issues",
+    "jira.list_projects",
+    "jira.get_issue",
+    "jira.get_transitions",
+    "jira.get_comments",
+    "jira.get_worklogs",
+}
 APPROVAL_TOOLS = {
     "jira.create_issue",
     "jira.add_comment",
@@ -8,7 +15,8 @@ APPROVAL_TOOLS = {
     "jira.update_issue",
     "jira.assign_issue",
 }
-DISABLED_TOOLS = {"jira.delete_issue", "jira.bulk_update"}
+HIGH_RISK_TOOLS = {"jira.delete_issue"}
+DISABLED_TOOLS = {"jira.bulk_update", "jira.arbitrary_rest", "jira.admin"}
 
 
 def decide(tool_name: str) -> PolicyDecision:
@@ -25,6 +33,13 @@ def decide(tool_name: str) -> PolicyDecision:
             requires_approval=True,
             reason="Jira write operations require explicit user approval",
             risk_level="medium",
+        )
+    if tool_name in HIGH_RISK_TOOLS:
+        return PolicyDecision(
+            allowed=True,
+            requires_approval=True,
+            reason="Destructive Jira operations require explicit destructive confirmation",
+            risk_level="high",
         )
     return PolicyDecision(
         allowed=False,

@@ -52,11 +52,12 @@ describe("Teams bot approval flow", () => {
       .assertReply((activity) => {
         expect(activity.text).toBe("Approval required.");
         const card = activity.attachments?.[0]?.content as {
-          actions: Array<{ data: Record<string, string> }>;
+          actions: Array<{ data: Record<string, string | boolean> }>;
         };
         expect(card.actions[0]?.data).toEqual({
           approval_action: "approve",
           approval_id: "11111111-1111-1111-1111-111111111111",
+          destructive_confirmation: false,
         });
       });
 
@@ -79,6 +80,64 @@ describe("Teams bot approval flow", () => {
         actor: expect.objectContaining({ aad_object_id: "aad-demo" }),
         teams: expect.objectContaining({ conversation_id: "conversation-1" }),
       }),
+      false,
+    );
+  });
+
+  it("requires an explicit destructive confirmation for a high-risk approval", async () => {
+    const client: AgentApi = {
+      sendMessage: vi.fn().mockResolvedValue({
+        type: "message",
+        text: "Deletion requires confirmation.",
+        approval_card: {
+          approval_id: "44444444-4444-4444-4444-444444444444",
+          summary: "PERMANENTLY DELETE Jira issue DEMO-1",
+          expires_at: "2026-07-05T12:10:00Z",
+          risk_level: "high",
+        },
+      }),
+      decideApproval: vi.fn().mockResolvedValue({
+        approval_id: "44444444-4444-4444-4444-444444444444",
+        status: "executed",
+        text: "Completed: PERMANENTLY DELETE Jira issue DEMO-1",
+      }),
+      createJiraLinkSession: vi.fn(),
+    };
+    const bot = new TeamsAgentBot(client);
+    const adapter = new TestAdapter(async (context) => bot.run(context));
+
+    await adapter.send(incoming()).assertReply((activity) => {
+      const card = activity.attachments?.[0]?.content as {
+        actions: Array<{ title: string; data: Record<string, string | boolean> }>;
+      };
+      expect(card.actions[0]).toMatchObject({
+        title: "Permanently delete",
+        data: {
+          approval_action: "approve",
+          approval_id: "44444444-4444-4444-4444-444444444444",
+          destructive_confirmation: true,
+        },
+      });
+    });
+
+    await adapter
+      .send(
+        incoming({
+          text: undefined,
+          value: {
+            approval_action: "approve",
+            approval_id: "44444444-4444-4444-4444-444444444444",
+            destructive_confirmation: true,
+          },
+        }),
+      )
+      .assertReply("Completed: PERMANENTLY DELETE Jira issue DEMO-1");
+
+    expect(client.decideApproval).toHaveBeenCalledWith(
+      "44444444-4444-4444-4444-444444444444",
+      "approve",
+      expect.any(Object),
+      true,
     );
   });
 

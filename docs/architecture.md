@@ -20,11 +20,19 @@ tool call, the Agent API applies policy, invokes the Jira broker, and sends the 
 back for a final response. OpenClaw's own operator tools are disabled for this agent;
 only caller-provided Jira tools participate in the loop.
 
-Read tools execute immediately. Write tools stop the model loop and persist validated
-arguments as a pending approval. Teams renders an Adaptive Card containing only an
-opaque approval ID. On approval, the broker atomically changes that row from `pending`
-to `approved`, executes the stored operation once, and finishes it as `executed` or
-`failed`. Expired, rejected, executed, or failed approvals cannot be reused.
+Read tools execute immediately. Medium-risk writes stop the model loop and persist
+validated arguments as a pending approval. Teams renders an Adaptive Card containing
+only an opaque approval ID. High-risk actions, currently a single issue deletion, render
+a destructive confirmation card and the Agent API rejects approval requests that do not
+carry that explicit confirmation. On approval, the broker atomically changes that row
+from `pending` to `approved`, executes the stored operation once, and finishes it as
+`executed` or `failed`. Expired, rejected, executed, or failed approvals cannot be
+reused.
+
+The Jira surface is deliberately typed and allowlisted: project listing, issue search and
+details, transitions, comments, worklogs, controlled updates to summary/description/
+labels/priority/due date, assignment, creation, commenting, and transition. JiraClaw
+does not expose arbitrary Jira REST paths, bulk changes, or Jira administration.
 
 The LLM gateway authenticates OpenClaw, enforces model and payload limits, rate-limits
 requests in Redis, and proxies standard or streaming OpenAI-compatible completions to
