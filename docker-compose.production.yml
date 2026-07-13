@@ -77,6 +77,7 @@ services:
       OPENCLAW_STATE_DIR: /home/node/.openclaw
       OPENCLAW_CONFIG_PATH: /home/node/.openclaw/openclaw.json
       OPENCLAW_DISABLE_BONJOUR: "1"
+      WATCH_RUNNER_TOKEN: ${WATCH_RUNNER_TOKEN:?Set WATCH_RUNNER_TOKEN in .env.production}
     volumes:
       - ./infra/openclaw/openclaw.json:/home/node/.openclaw/openclaw.json:ro
       - openclaw-workspace:/home/node/.openclaw/workspace

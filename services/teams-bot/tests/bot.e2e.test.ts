@@ -309,4 +309,33 @@ describe("Teams bot approval flow", () => {
       .assertReply("For security, link Jira from a personal chat with JiraClaw.");
     expect(client.createJiraLinkSession).not.toHaveBeenCalled();
   });
+
+  it("creates a weekly Jira watch only from a personal chat", async () => {
+    const client: AgentApi = {
+      sendMessage: vi.fn(),
+      decideApproval: vi.fn(),
+      createJiraLinkSession: vi.fn(),
+      createJiraWatch: vi.fn().mockResolvedValue({
+        id: "55555555-5555-5555-5555-555555555555",
+        jql: "project = DEMO",
+        timezone: "Europe/Madrid",
+        weekday: 0,
+        hour: 9,
+        minute: 0,
+        next_run_at: "2026-07-20T07:00:00Z",
+      }),
+    };
+    const bot = new TeamsAgentBot(client);
+    const adapter = new TestAdapter(async (context) => bot.run(context));
+
+    await adapter
+      .send(incoming({ text: "/watch jira project = DEMO" }))
+      .assertReply("Weekly Jira watch created (55555555-5555-5555-5555-555555555555). Next run: 2026-07-20T07:00:00Z");
+
+    expect(client.createJiraWatch).toHaveBeenCalledWith(
+      expect.objectContaining({ teams: expect.objectContaining({ scope: "personal" }) }),
+      "project = DEMO",
+      expect.objectContaining({ conversation: expect.objectContaining({ id: "conversation-1" }) }),
+    );
+  });
 });

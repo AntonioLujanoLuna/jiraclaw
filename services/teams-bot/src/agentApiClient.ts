@@ -34,6 +34,16 @@ export interface JiraLinkSessionResponse {
   expires_in_seconds: number;
 }
 
+export interface JiraWatchResponse {
+  id: string;
+  jql: string;
+  timezone: string;
+  weekday: number;
+  hour: number;
+  minute: number;
+  next_run_at: string;
+}
+
 export interface AgentApi {
   sendMessage(payload: AgentMessageRequest): Promise<AgentMessageResponse>;
   decideApproval(
@@ -45,6 +55,11 @@ export interface AgentApi {
   createJiraLinkSession(
     context: Omit<AgentMessageRequest, "message">,
   ): Promise<JiraLinkSessionResponse>;
+  createJiraWatch?(
+    context: Omit<AgentMessageRequest, "message">,
+    jql: string,
+    reference: unknown,
+  ): Promise<JiraWatchResponse>;
 }
 
 export class AgentApiClient {
@@ -103,5 +118,24 @@ export class AgentApiClient {
     });
     if (!response.ok) throw new Error(`Agent API returned ${response.status}`);
     return (await response.json()) as JiraLinkSessionResponse;
+  }
+
+  async createJiraWatch(
+    context: Omit<AgentMessageRequest, "message">,
+    jql: string,
+    reference: unknown,
+  ): Promise<JiraWatchResponse> {
+    const response = await fetch(`${this.config.AGENT_API_URL}/api/watches`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${this.config.AGENT_API_INTERNAL_TOKEN}`,
+        "content-type": "application/json",
+        "x-request-id": crypto.randomUUID(),
+      },
+      body: JSON.stringify({ ...context, jql, reference }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) throw new Error(`Agent API returned ${response.status}`);
+    return (await response.json()) as JiraWatchResponse;
   }
 }

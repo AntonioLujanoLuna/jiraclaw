@@ -113,6 +113,7 @@ See [architecture](docs/architecture.md), [security notes](docs/security.md), an
 [production deployment guide](docs/deployment.md), [Teams setup](docs/integrations/teams.md),
 [Jira Data Center setup](docs/integrations/jira-data-center.md),
 [corporate Jira rollout checklist](docs/real-jira-rollout.md),
+[weekly Jira watches](docs/watches.md),
 [OpenClaw setup](docs/integrations/openclaw.md), and [pilot runbook](docs/runbook.md).
 
 ## Next implementation slice

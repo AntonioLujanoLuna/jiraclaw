@@ -131,6 +131,7 @@ services:
       OPENCLAW_CONFIG_PATH: /home/node/.openclaw/openclaw.json
       OPENCLAW_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN:-change-me-openclaw}
       LLM_GATEWAY_INTERNAL_TOKEN: ${LLM_GATEWAY_INTERNAL_TOKEN:-change-me}
+      WATCH_RUNNER_TOKEN: ${WATCH_RUNNER_TOKEN:-change-me-watch-runner}
       OPENCLAW_DISABLE_BONJOUR: "1"
     volumes:
       - ./infra/openclaw/openclaw.json:/home/node/.openclaw/openclaw.json:ro

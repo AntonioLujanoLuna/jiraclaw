@@ -155,6 +155,34 @@ export class TeamsAgentBot extends ActivityHandler {
         return;
       }
 
+      const watchPrefix = "/watch jira ";
+      if (text.toLocaleLowerCase().startsWith(watchPrefix)) {
+        if (contextPayload.teams.scope !== "personal") {
+          await context.sendActivity("Jira watches can be created only from a personal chat with JiraClaw.");
+          await next();
+          return;
+        }
+        const jql = text.slice(watchPrefix.length).trim();
+        if (!jql) {
+          await context.sendActivity("Usage: /watch jira <JQL>. It runs weekly on Monday at 09:00 Europe/Madrid.");
+          await next();
+          return;
+        }
+        if (!this.client.createJiraWatch) {
+          await context.sendActivity("Jira watch creation is not available in this bot configuration.");
+          await next();
+          return;
+        }
+        const watch = await this.client.createJiraWatch(
+          contextPayload,
+          jql,
+          TurnContext.getConversationReference(activity),
+        );
+        await context.sendActivity(`Weekly Jira watch created (${watch.id}). Next run: ${watch.next_run_at}`);
+        await next();
+        return;
+      }
+
       const result = await this.client.sendMessage({
         message: { text, attachments: activity.attachments ?? [] },
         ...contextPayload,

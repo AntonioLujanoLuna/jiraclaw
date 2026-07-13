@@ -28,5 +28,25 @@ export function createApp(config: Config) {
   app.post("/api/messages", (request, response) => {
     void adapter.process(request, response, (context) => bot.run(context));
   });
+  app.post("/internal/proactive", async (request, response) => {
+    const expected = `Bearer ${config.AGENT_API_INTERNAL_TOKEN}`;
+    if (request.header("authorization") !== expected) {
+      response.status(401).json({ detail: "Invalid service token" });
+      return;
+    }
+    const { reference, text } = request.body as { reference?: object; text?: string };
+    if (!reference || typeof text !== "string" || !text.trim()) {
+      response.status(400).json({ detail: "reference and text are required" });
+      return;
+    }
+    try {
+      await adapter.continueConversationAsync(config.TEAMS_BOT_ID, reference, async (context) => {
+        await context.sendActivity(text);
+      });
+      response.status(202).json({ status: "accepted" });
+    } catch (error) {
+      response.status(502).json({ detail: error instanceof Error ? error.message : "Delivery failed" });
+    }
+  });
   return app;
 }

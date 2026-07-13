@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     agent_timeout_seconds: float = 60.0
     approval_ttl_seconds: int = 600
     jira_link_session_ttl_seconds: int = 600
+    teams_bot_url: str = "http://teams-bot:3978"
+    watch_runner_token: SecretStr = SecretStr("change-me-watch-runner")
 
     @property
     def jira_hosts(self) -> list[str]:

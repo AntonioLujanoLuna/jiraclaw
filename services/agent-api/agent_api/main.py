@@ -19,6 +19,8 @@ from .orchestrator import (
     OpenClawRuntime,
     ensure_user_and_session,
 )
+from .watch_routes import router as watch_router
+from .watch_routes import runner_router as watch_runner_router
 
 settings = get_settings()
 configure_logging(settings.log_level)
@@ -28,6 +30,8 @@ app = FastAPI(title="Agent API", version="0.1.0")
 app.include_router(jira_router)
 app.include_router(jira_public_router)
 app.include_router(approval_router)
+app.include_router(watch_router)
+app.include_router(watch_runner_router)
 
 
 @app.middleware("http")
