@@ -116,4 +116,5 @@ For Kubernetes/OpenShift, preserve the same service graph and enforce it with
 NetworkPolicy. Run Alembic as a pre-deployment job before rolling Agent API replicas.
 
 Continue with [Teams](integrations/teams.md), [Jira Data Center](integrations/jira-data-center.md),
+the [corporate Jira rollout checklist](real-jira-rollout.md),
 [OpenClaw](integrations/openclaw.md), and the [pilot runbook](runbook.md).
